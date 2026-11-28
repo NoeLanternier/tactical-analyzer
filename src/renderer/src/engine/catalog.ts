@@ -393,7 +393,7 @@ export function mergeOverride(
       statsBracket: parseJunglerStats(raw?.junglers) ? bracket : base.statsBracket,
       itemCounters: legacy
         ? base.itemCounters
-        : (parseItemCounters(raw?.itemCounters) ?? base.itemCounters),
+        : mergeCounters(base.itemCounters, parseItemCounters(raw?.itemCounters)),
       tuning: parseTuning(raw?.tuning) ?? base.tuning,
       backtest,
       // Réglages vérifiés sur les parties du lendemain : échanges de fin de build, 2e objet du cœur
@@ -952,6 +952,19 @@ function parseNextBacktest(raw: any): NextBacktest | undefined {
       return Object.keys(ranks).length ? { ranks } : {}
     })()
   }
+}
+
+/**
+ * Objets face aux adversaires : ceux de la méta par-dessus ceux de la base. En Or à Émeraude, la
+ * méta du niveau en mesure peu (moins de parties ; novembre 2026 : 0 à 72 contre 600 à 1 000 en
+ * Master+) : ceux mesurés en Or remplacent ceux de Master+, qui restent pour tout le reste.
+ */
+function mergeCounters(base?: ItemCounters, over?: ItemCounters): ItemCounters | undefined {
+  if (!base) return over
+  if (!over) return base
+  const out: ItemCounters = { ...base }
+  for (const [item, row] of Object.entries(over)) out[item] = { ...(base[item] ?? {}), ...row }
+  return out
 }
 
 function parseItemCounters(raw: any): ItemCounters | undefined {
