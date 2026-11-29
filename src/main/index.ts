@@ -1,4 +1,13 @@
-import { app, shell, BrowserWindow, ipcMain, globalShortcut, screen, net } from 'electron'
+import {
+  app,
+  shell,
+  BrowserWindow,
+  ipcMain,
+  globalShortcut,
+  powerMonitor,
+  screen,
+  net
+} from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { LcuService } from './lcu'
@@ -16,7 +25,8 @@ import { listReports, reportsDir, saveReport } from './reports'
 import * as fs from 'fs'
 import { JournalRecorder } from './journal'
 import { langFromLocale, setLang, tr, type Lang } from '../shared/i18n'
-import { loadMetaCache, saveMetaCache } from './metaCache'
+import { loadMetaText, saveMetaText } from './metaCache'
+import { diag } from './diag'
 import { getRiotStart } from './riotStart'
 import { RIOT_COMPLIANT } from '../shared/edition'
 import {
@@ -86,6 +96,62 @@ function setKeyboard(win: BrowserWindow, on: boolean): void {
     win.setFocusable(false)
   }
 }
+/**
+ * État souris de l'overlay, tenu ici et réappliqué régulièrement. Le panneau se figeait parfois
+ * (affiché, mais plus aucun clic ne passait). Windows peut retirer sans prévenir le suivi de la souris
+ * d'une fenêtre qui laisse passer les clics (si le processus principal reste occupé quelques
+ * centaines de millisecondes), et la mise en veille, le verrouillage, un changement d'écran ou une
+ * autre application en plein écran peuvent changer l'état de la fenêtre. L'état voulu est donc
+ * réappliqué toutes les 3 secondes, le suivi de la souris réinstallé chaque minute et après chacun de
+ * ces événements, et le panneau confirme son état toutes les 5 secondes (overlay-heartbeat).
+ */
+let overlayExpanded = false
+function applyMouseMode(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  if (overlayExpanded) win.setIgnoreMouseEvents(false)
+  else win.setIgnoreMouseEvents(true, { forward: true })
+}
+/** Panneau replié : retire puis réinstalle l'écoute de la souris d'Electron (survol du bouton). */
+function refreshMouseHook(win: BrowserWindow): void {
+  if (win.isDestroyed() || overlayExpanded) return
+  win.setIgnoreMouseEvents(true)
+  win.setIgnoreMouseEvents(true, { forward: true })
+}
+/** Fenêtre remise au premier plan, au bon endroit, avec le bon état souris. */
+function reassertWindow(win: BrowserWindow, reason: string): void {
+  if (win.isDestroyed()) return
+  diag('fenêtre réaffirmée', { reason, expanded: overlayExpanded })
+  win.setBounds(windowBounds(settings.side))
+  win.setAlwaysOnTop(true, 'screen-saver')
+  win.moveTop()
+  applyMouseMode(win)
+  refreshMouseHook(win)
+}
+
+/**
+ * Panneau qui ne répond plus (plus de signe de vie depuis 45 secondes, page tombée, processus
+ * graphique tombé) : il est rechargé. Au plus 3 fois en 10 minutes, pour ne pas tourner en boucle.
+ */
+const STALL_MS = 45000
+let lastBeat = Date.now()
+let recoveries: number[] = []
+let quitting = false
+function recoverRenderer(win: BrowserWindow, reason: string): void {
+  if (win.isDestroyed() || quitting) return
+  const now = Date.now()
+  recoveries = recoveries.filter((t) => now - t < 10 * 60000)
+  if (recoveries.length >= 3) return
+  recoveries.push(now)
+  diag('panneau rechargé', { reason })
+  lastBeat = now
+  overlayExpanded = false
+  stopWatchingCursor()
+  applyMouseMode(win)
+  // Page figée : arrêtée de force, puis rechargée (render-process-gone) ; tombée : rechargée.
+  if (win.webContents.isCrashed()) win.webContents.reload()
+  else win.webContents.forcefullyCrashRenderer()
+}
+
 let settings: Settings = loadSettings()
 setDebug(settings.debug)
 
@@ -158,6 +224,18 @@ function createWindow(): void {
 
   mainWindow.on('ready-to-show', () => mainWindow?.showInactive())
   mainWindow.on('closed', () => (mainWindow = null))
+  const win = mainWindow
+  win.webContents.on('did-finish-load', () => (lastBeat = Date.now()))
+  win.webContents.on('render-process-gone', (_e, details) => {
+    diag('page tombée', details)
+    if (quitting || win.isDestroyed()) return
+    lastBeat = Date.now()
+    setTimeout(() => {
+      if (!win.isDestroyed() && !quitting) win.webContents.reload()
+    }, 300)
+  })
+  win.webContents.on('unresponsive', () => diag('page sans réponse'))
+  win.webContents.on('responsive', () => diag('page de nouveau active'))
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     if (details.url.startsWith('https://')) void shell.openExternal(details.url)
@@ -231,13 +309,18 @@ function registerIpc(): void {
   ipcMain.handle('fetch-meta-override', async (_e, url: string) => {
     if (!/^https:\/\//i.test(url))
       return { ok: false, error: tr('URL https:// requise', 'https:// URL required') }
-    const get = async (from: string): Promise<{ ok: boolean; data?: unknown; error?: string }> => {
+    const get = async (from: string): Promise<{ ok: boolean; text?: string; error?: string }> => {
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 8000)
       try {
         const res = await net.fetch(from, { signal: controller.signal })
         if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
-        return { ok: true, data: await res.json() }
+        // Texte transmis tel quel, lu par la page (preload) : lire puis copier un objet de 8 Mo ici
+        // bloquait le processus principal près d'une seconde (voir applyMouseMode).
+        const text = await res.text()
+        const t = text.trim()
+        if (!t.startsWith('{') || !t.endsWith('}')) return { ok: false, error: 'JSON ?' }
+        return { ok: true, text }
       } catch (error) {
         return { ok: false, error: String((error as Error)?.message ?? error) }
       } finally {
@@ -251,13 +334,13 @@ function registerIpc(): void {
       const second = await get(fallback)
       if (second.ok) res = second
     }
-    if (res.ok) saveMetaCache(url, res.data)
+    if (res.ok && res.text) saveMetaText(url, res.text)
     return res
   })
 
-  ipcMain.handle('get-cached-meta', (_e, url: string) => {
+  ipcMain.handle('get-cached-meta', async (_e, url: string) => {
     const fallback = metaFallbackUrl(String(url))
-    return loadMetaCache(String(url)) ?? (fallback ? loadMetaCache(fallback) : null)
+    return (await loadMetaText(String(url))) ?? (fallback ? await loadMetaText(fallback) : null)
   })
 
   // Après-partie.
@@ -285,14 +368,26 @@ function registerIpc(): void {
   ipcMain.on('set-overlay-mode', (event, expanded: boolean) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return
-    if (expanded) {
-      win.setIgnoreMouseEvents(false)
-      watchCursor(win)
-    } else {
+    overlayExpanded = !!expanded
+    applyMouseMode(win)
+    if (overlayExpanded) watchCursor(win)
+    else {
       stopWatchingCursor()
       setKeyboard(win, false)
-      win.setIgnoreMouseEvents(true, { forward: true })
     }
+  })
+
+  // Signe de vie du panneau (toutes les 5 secondes), avec son état : s'il ne correspond pas à celui
+  // de la fenêtre (panneau ouvert, fenêtre qui laisse passer les clics…), la fenêtre est corrigée.
+  ipcMain.on('overlay-heartbeat', (event, expanded: boolean) => {
+    lastBeat = Date.now()
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || !!expanded === overlayExpanded) return
+    diag('état désynchronisé, corrigé', { page: !!expanded, fenetre: overlayExpanded })
+    overlayExpanded = !!expanded
+    applyMouseMode(win)
+    if (overlayExpanded) watchCursor(win)
+    else stopWatchingCursor()
   })
 
   // Champ de saisie (recherche, réglages) : la fenêtre prend le clavier le temps d'écrire, puis
@@ -328,13 +423,59 @@ app.whenReady().then(() => {
   applyLoginItem(settings.launchAtStartup)
   initUpdater((s) => send('update-status', s), settings.updateToken)
 
-  // Raccourci global : épingler / masquer le panneau sans passer la souris dessus.
-  globalShortcut.register(TOGGLE_SHORTCUT, () => send('toggle-pin'))
+  // Raccourci global : épingler / masquer le panneau sans passer la souris dessus. Il sert aussi de
+  // secours : la fenêtre est remise d'aplomb, et le panneau rechargé s'il ne répond plus.
+  globalShortcut.register(TOGGLE_SHORTCUT, () => {
+    if (mainWindow) {
+      if (Date.now() - lastBeat > 10000) recoverRenderer(mainWindow, 'raccourci, panneau muet')
+      else reassertWindow(mainWindow, 'raccourci')
+    }
+    send('toggle-pin')
+  })
+
+  diag('démarrage', { version: app.getVersion() })
+  // État souris réappliqué (3 s), suivi de la souris réinstallé (1 min), panneau surveillé (5 s).
+  setInterval(() => mainWindow && applyMouseMode(mainWindow), 3000)
+  setInterval(() => mainWindow && refreshMouseHook(mainWindow), 60000)
+  setInterval(() => {
+    if (mainWindow && Date.now() - lastBeat > STALL_MS)
+      recoverRenderer(mainWindow, 'plus de signe de vie')
+  }, 5000)
+  // Processus principal bloqué : noté, et suivi de la souris réinstallé (Windows a pu le retirer).
+  let tickAt = Date.now()
+  setInterval(() => {
+    const now = Date.now()
+    const lag = now - tickAt - 1000
+    tickAt = now
+    if (lag > 500 && lag < 60000) {
+      diag('processus principal bloqué', { ms: lag })
+      if (mainWindow) refreshMouseHook(mainWindow)
+    }
+  }, 1000)
+  // Veille, verrouillage, écrans : fenêtre remise d'aplomb.
+  powerMonitor.on('suspend', () => diag('mise en veille'))
+  powerMonitor.on('lock-screen', () => diag('session verrouillée'))
+  for (const ev of ['resume', 'unlock-screen'] as const)
+    powerMonitor.on(ev as 'resume', () => {
+      lastBeat = Date.now()
+      if (mainWindow) reassertWindow(mainWindow, ev)
+    })
+  for (const ev of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
+    screen.on(ev as 'display-added', () => mainWindow && reassertWindow(mainWindow, ev))
+  app.on('child-process-gone', (_e, details) => {
+    diag('processus secondaire tombé', details)
+    if (details.type === 'GPU' && mainWindow) {
+      const win = mainWindow
+      setTimeout(() => recoverRenderer(win, 'processus graphique tombé'), 1000)
+    }
+  })
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+
+app.on('before-quit', () => (quitting = true))
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()

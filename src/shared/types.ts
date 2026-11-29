@@ -352,6 +352,8 @@ export interface TactiqueApi {
   saveReport: (gameId: number, facts: unknown) => Promise<ActionResult>
   openReportsFolder: () => void
   setOverlayMode: (expanded: boolean) => void
+  /** Signe de vie du panneau (toutes les 5 secondes) avec son état ouvert / replié. */
+  heartbeat: (expanded: boolean) => void
   /** Prendre le clavier pour écrire dans un champ, ou le rendre au jeu. */
   setKeyboard: (on: boolean) => void
   closeApp: () => void

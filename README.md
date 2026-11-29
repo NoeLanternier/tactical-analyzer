@@ -63,8 +63,15 @@ The source of truth for the edition is `src/shared/edition.ts` (`RIOT_COMPLIANT 
 ## Privacy
 
 Everything stays on your computer: settings, post-game reviews (one small JSON file per game) and the
-cached meta files. Nothing is sent anywhere; the app only downloads the public meta files and its own
-updates from GitHub.
+cached meta files, and a small diagnostic log (`diagnostic.log`, at most about 1 MB). Nothing is sent
+anywhere; the app only downloads the public meta files and its own updates from GitHub.
+
+## Troubleshooting
+
+If the panel shows but no button responds, the app repairs itself within a few seconds (window state
+re-applied, panel reloaded if it stopped responding). Otherwise press **Ctrl + Shift + T**: it resets
+the window and reloads the panel if it is not responding. What happened is written to
+`%APPDATA%\tactical-analyzer\diagnostic.log` (attach it to a bug report).
 
 ## Development
 

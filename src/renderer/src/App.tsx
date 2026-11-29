@@ -66,9 +66,33 @@ export default function App(): ReactElement {
 
   // Le panneau ouvert capte la souris ; fermé, les clics traversent vers le jeu. (Renvoyé aussi
   // quand le survol change pendant qu'il est épinglé, pour reprendre le suivi du curseur.)
+  const expandedRef = useRef(expanded)
   useEffect(() => {
+    expandedRef.current = expanded
     window.api.setOverlayMode(expanded)
   }, [expanded, hovered])
+  // Signe de vie toutes les 5 secondes, avec l'état du panneau : la fenêtre est corrigée si elle
+  // n'est pas dans le même état, et le panneau rechargé s'il ne répond plus (voir src/main).
+  useEffect(() => {
+    const beat = (): void => window.api.heartbeat(expandedRef.current)
+    beat()
+    const timer = setInterval(beat, 5000)
+    return () => clearInterval(timer)
+  }, [])
+  // Panneau ouvert : chaque mouvement de souris (au plus une fois par seconde) redit à la fenêtre
+  // de capter les clics, au cas où elle les laisserait passer.
+  useEffect(() => {
+    if (!expanded) return
+    let last = 0
+    const move = (): void => {
+      const now = Date.now()
+      if (now - last < 1000) return
+      last = now
+      window.api.setOverlayMode(true)
+    }
+    document.addEventListener('pointermove', move)
+    return () => document.removeEventListener('pointermove', move)
+  }, [expanded])
 
   const onEnter = (): void => {
     if (leaveTimer.current) clearTimeout(leaveTimer.current)

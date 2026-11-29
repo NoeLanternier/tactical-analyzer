@@ -33,3 +33,33 @@ export function loadMetaCache(url: string): { data: unknown; savedAt: string } |
     return null
   }
 }
+
+/**
+ * Méta reçue, gardée telle quelle (texte JSON) : écrite sans la relire en objet, en arrière-plan,
+ * pour ne pas bloquer le processus principal (voir index.ts applyMouseMode).
+ */
+export function saveMetaText(url: string, text: string): void {
+  const file = cacheFile(url)
+  const tmp = `${file}.tmp`
+  const body = `{"url":${JSON.stringify(url)},"savedAt":${JSON.stringify(new Date().toISOString())},"data":${text}}`
+  void fs.promises
+    .mkdir(path.dirname(file), { recursive: true })
+    .then(() => fs.promises.writeFile(tmp, body))
+    .then(() => fs.promises.rename(tmp, file))
+    .catch(() => {
+      // Cache facultatif : une erreur d'écriture ne doit rien bloquer.
+    })
+}
+
+/** Copie locale en texte (la page la lit) : { text, savedAt }, ou null. Mêmes fichiers qu'avant. */
+export async function loadMetaText(url: string): Promise<{ text: string; savedAt: string } | null> {
+  try {
+    const raw = await fs.promises.readFile(cacheFile(url), 'utf-8')
+    const m = /^\{"url":("(?:[^"\\]|\\.)*"),"savedAt":"([^"]+)","data":/.exec(raw.slice(0, 2000))
+    if (!m || JSON.parse(m[1]) !== url || !raw.endsWith('}')) return null
+    const text = raw.slice(m[0].length, -1)
+    return text.length > 2 ? { text, savedAt: m[2] } : null
+  } catch {
+    return null
+  }
+}
