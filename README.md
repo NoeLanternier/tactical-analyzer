@@ -7,7 +7,9 @@ ARAM, ARAM: Mayhem and rotating modes (URF, ARURF, One for All…).
   patch, direct opponent, synergy with allies and matchups against picked enemies, enemy team
   composition, your mastery and your own results), and the usual early game of the enemy jungler.
   Each criterion's weight, champion strength included, is measured every night on the next day's
-  games, and the draft advice is checked the same way (Settings, "Engine quality").
+  games, and the draft advice is checked the same way (Settings, "Engine quality"). Wherever the
+  collected games measure something, the measurement decides; hand-written rules remain only where no
+  data exists (champion mastery, pick order, ARAM: Mayhem augments, champions with no data yet).
 - **ARAM and other all-random modes**: your champion and the bench champions ranked for the mode, your
   allies and your mastery (no bans and no direct opponent in these modes). The app never swaps or
   rerolls for you. **ARAM: Mayhem**: Riot keeps this mode's games private, so the app uses the ARAM

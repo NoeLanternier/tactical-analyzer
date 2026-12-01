@@ -501,7 +501,8 @@ export function useTactique(): TactiqueState {
       gd,
       res.build,
       role,
-      riotStart.alias === champ.id ? riotStart.data : null
+      riotStart.alias === champ.id ? riotStart.data : null,
+      catalog.priors
     )
     return {
       baseBuild: { ...res.build, start: plan.chosen.items },

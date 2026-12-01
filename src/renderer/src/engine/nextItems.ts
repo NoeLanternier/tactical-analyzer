@@ -28,7 +28,13 @@ export interface NextModel {
    * Défense prioritaire dans les règles face à une menace (1 : mesurée gagnante, 0 : non), par
    * situation (voir catalog.ts defenseTrust). Absent : comme avant (1).
    */
-  defense?: { fedAp: number; fedAd: number; behind: number }
+  defense?: { fedAp: number; fedAd: number; behind: number; heal?: number }
+  /**
+   * Gain mesuré des achats défensifs adaptés face à une menace (victoires, 0,01 = 1 point), là
+   * seulement où il est nettement positif (sinon 0). Remplace les règles écrites à la main quand
+   * l'objet suivant est mesuré.
+   */
+  defenseGain?: { fedAp: number; fedAd: number; behind: number; heal: number }
 }
 
 export const DEFAULT_NEXT_MODEL: NextModel = {

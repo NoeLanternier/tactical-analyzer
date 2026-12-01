@@ -241,9 +241,11 @@ export function chooseVariant(
       }
       let estimate = base + (tw(tuning, 'famCtx') * sum) / Math.max(1, weightSum)
 
-      // Objets du cœur face aux adversaires présents.
+      // Objets du cœur face aux adversaires présents : somme des écarts mesurés × coefficient du
+      // réglage (le pipeline mesure ce coefficient sur cette somme ; avant le 1er décembre 2026,
+      // une moitié de la moyenne, soit six fois moins), bornée à ±3 points.
       const counter = v.core.reduce((s, item) => s + counterLift(item, threat, counters).lift, 0)
-      estimate += (0.5 * tw(tuning, 'counter') * counter) / v.core.length
+      estimate += Math.max(-0.03, Math.min(0.03, tw(tuning, 'counter') * counter))
 
       // Face à l'adversaire direct (écart propre mesuré, déjà lissé).
       const vs = opponent ? (v.opp?.[opponent.id]?.[1] ?? 0) : 0

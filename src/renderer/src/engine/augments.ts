@@ -529,8 +529,10 @@ export function augmentItemBonus(
   return (itemName) => {
     const base = other?.(itemName) ?? null
     const row = rows.get(norm(itemName))
-    let bonus = row?.bonus ?? 0
-    let reason = row?.reason || ''
+    const bonus = row?.bonus ?? 0
+    // Affinité de caractéristiques (non mesurée) : seulement sans statistique ni amélioration.
+    let fit = 0
+    let fitReason = ''
     if (!row && gd && fits.length) {
       const it = gd.itemsByName.get(norm(itemName))
       if (it)
@@ -540,16 +542,22 @@ export function augmentItemBonus(
             .filter(([k]) => ITEM_TAGS[k]!.some((t) => it.tags.includes(t)))
             .reduce((t, [, x]) => t + x, 0)
           const b = (ITEM_FIT_BONUS * hit) / w
-          if (b > bonus) {
-            bonus = b
-            reason =
+          if (b > fit) {
+            fit = b
+            fitReason =
               b >= 0.07
                 ? tr(`va avec ${augmentName(f.info)}`, `goes with ${augmentName(f.info)}`)
                 : ''
           }
         }
     }
-    if (!bonus) return base
-    return { bonus: (base?.bonus ?? 0) + bonus, reason: reason || base?.reason }
+    if (!bonus && !fit) return base
+    const measuredReason = row?.reason || base?.reason || undefined
+    return {
+      bonus: (base?.bonus ?? 0) + bonus + fit,
+      reason: (fit ? fitReason || base?.reason : measuredReason) || undefined,
+      fit,
+      measuredReason
+    }
   }
 }

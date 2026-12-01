@@ -180,7 +180,17 @@ function dataScore(
 }
 
 /** Ajustement personnel d'un objet, appris de vos propres parties (voir engine/learning.ts). */
-export type PersonalItemBonus = (itemName: string) => { bonus: number; reason?: string } | null
+export type PersonalItemBonus = (itemName: string) => {
+  bonus: number
+  reason?: string
+  /**
+   * Part du bonus tirée d'une simple affinité de caractéristiques avec un augment (l'objet renforce
+   * la même chose que lui) : règle non mesurée, qui départage des objets proches sans décider seule.
+   */
+  fit?: number
+  /** Raison hors affinité (tes parties, achats mesurés avec l'augment, objet amélioré). */
+  measuredReason?: string
+} | null
 
 /** Parts du score d'un objet qui ne dépendent pas des données de la méta. */
 interface ScoreParts {
@@ -191,9 +201,14 @@ interface ScoreParts {
   healPenalty: number
   /** Face à ces adversaires précis et à leurs objets (déjà borné). */
   counter: number
+  /** Même effet en victoires (somme des écarts mesurés, non bornée). */
+  counterLift: number
   counterReason?: string
   personal: number
   personalReason?: string
+  /** Part de `personal` due à une affinité d'augment non mesurée, et raison sans elle. */
+  personalFit: number
+  personalMeasuredReason?: string
   defensive: boolean
 }
 
@@ -248,19 +263,27 @@ function scoreParts(
     // Un objet anti-soins n'a de sens que si l'adversaire soigne vraiment.
     healPenalty: rule?.w.heal && rule.w.heal >= 1 && m.heal < 0.45 ? -1 : 0,
     counter: Math.max(-0.6, Math.min(0.6, 6 * counterWeight * c.lift)),
+    counterLift: counterWeight * c.lift,
     counterReason,
     personal: mine?.bonus ?? 0,
     personalReason: mine?.reason,
+    personalFit: mine?.fit ?? 0,
+    personalMeasuredReason: mine?.fit ? mine.measuredReason : mine?.reason,
     defensive: rule?.role === 'defense' || rule?.role === 'utility'
   }
 }
 
-/** Raison finale : règle, puis donnée de la méta, puis adversaire précis, puis vos parties. */
-function reasonOf(p: ScoreParts, learned?: string): string | undefined {
+/**
+ * Raison finale : règle, puis donnée de la méta, puis adversaire précis, puis vos parties ; une
+ * simple affinité avec un augment seulement faute d'autre raison (`withFit` faux : jamais).
+ */
+function reasonOf(p: ScoreParts, learned?: string, withFit = true): string | undefined {
   let reason = p.ruleReason
   if (learned && !(reason && reason.startsWith('vs '))) reason = learned
   if (p.counterReason) reason = p.counterReason
-  if (p.personalReason && !(reason && reason.startsWith('vs '))) reason = p.personalReason
+  const own = p.personalMeasuredReason
+  if (own && !(reason && reason.startsWith('vs '))) reason = own
+  if (!reason && withFit && p.personalFit > 0) reason = p.personalReason
   return reason
 }
 
@@ -279,23 +302,35 @@ function scoreItem(
   const learned = dataScore(item, situational, threat)
   const optionBonus = optionIndex >= 0 ? Math.max(0.1, 0.45 - optionIndex * 0.07) : 0
   if (learned) {
-    // Données Master+ disponibles : elles pèsent autant que les règles. En cas d'urgence en partie
-    // (adversaire très en avance, retard), les règles défensives reprennent le dessus.
+    // Données Master+ disponibles : elles décident, les règles écrites à la main ne font que
+    // départager (poids 0,15 ; 0,5 avant le 1er décembre 2026). Face à un adversaire très en avance
+    // ou en retard, la défense reprend du poids, là seulement où la collecte l'a mesurée gagnante
+    // (menace filtrée par ruleThreat).
     const emergency = Math.max(m.fedAp, m.fedAd, m.behind)
-    const ruleWeight = 0.5 + 0.5 * emergency
+    const ruleWeight = 0.15 + 0.85 * emergency
     score = ruleWeight * score + 1.4 * learned.score + 0.4 * optionBonus
   } else {
     score += optionBonus
   }
-  score += p.healPenalty + p.counter + p.personal
+  // Malus d'un anti-soins face à une équipe qui soigne peu : règle, seulement sans mesure (avec les
+  // parts mesurées par contexte, un anti-soins peu construit face à ce type d'équipe est déjà bas).
+  score += (learned ? 0 : p.healPenalty) + p.counter + p.personal
   return { item, score, reason: reasonOf(p, learned?.reason), defensive: p.defensive }
 }
 
 /** Mesures de l'objet suivant utilisables (assez de parties de ce champion à ce stade). */
 const NEXT_MIN_GAMES = 100
+/**
+ * Achats d'un objet par ce champion à ce stade pour que son estimation compte. En dessous, elle
+ * vient presque entièrement des autres champions du poste (Médaillon de l'Iron Solari sur Lee Sin :
+ * 11 achats, l'effet est celui des tanks) : l'objet passe derrière les objets mesurés.
+ */
+const NEXT_ITEM_MIN = 100
 /** Écart de score (en victoires) → points du plan : 4 points d'écart ≈ un besoin net des règles. */
 const NEXT_SCALE = 25
 const NEXT_CAP = 1.2
+/** Effet maximal des objets face aux adversaires précis (2,4 points de victoire). */
+const COUNTER_CAP = 0.6
 /**
  * Écart de score pour remplacer le 3e objet du cœur (≈ 1,6 point de victoire mesuré). Abaissé de
  * 0,5 à 0,4 le 20 novembre 2026, une fois l'objet suivant vérifié sur plus de 365 000 achats.
@@ -353,8 +388,9 @@ function chooseBoots(
   const merc = gd.itemsByName.get(norm(BOOTS.mercury))
   if (threat.enemies.length === 0) return { item: defaultBoots }
   // Bottes déjà choisies d'après les parties de ce contexte (avantage établi par les données) : les
-  // règles ne reprennent la main que face à un adversaire très en avance.
-  if (measured && Math.max(m.fedAp, m.fedAd) < 0.5) return { item: defaultBoots }
+  // règles ne les changent plus, même face à un adversaire très en avance (avant le 1er décembre
+  // 2026, elles reprenaient la main : la preuve de la défense porte sur les objets, pas les bottes).
+  if (measured) return { item: defaultBoots }
   // Besoin d'armure ou de résistance magique compte tenu de ce que tu as déjà (threat.defense).
   const steelNeed = threat.defense.ad * 0.8 + m.aa * 0.5 + m.crit * 0.3 + m.fedAd * 0.5
   const mercNeed = threat.defense.ap * 0.8 + m.cc * 0.7 + m.fedAp * 0.5
@@ -423,25 +459,17 @@ function ownedComponentValue(gd: GameData, item: ItemInfo, inventory: Map<number
 
 /**
  * Composant à acheter quand l'objet complet n'est pas abordable : le plus cher, mais celui qui
- * protège de la menace du moment passe devant (RM face à un mage en avance, armure face à un AD,
- * anti-soins face aux soins).
+ * protège de la menace du moment passe devant (`prefer` : RM face à un mage en avance, armure face
+ * à un AD, anti-soins face aux soins, là où la collecte mesure que cette défense fait gagner).
  */
 function bestComponent(
   gd: GameData,
   item: ItemInfo,
   gold: number,
   inventory: Map<number, number>,
-  threat?: ThreatProfile
+  prefer?: (c: ItemInfo) => boolean
 ): ItemInfo | null {
-  const m = threat?.metrics
-  const value = (c: ItemInfo): number => {
-    let v = c.total
-    if (!m) return v
-    if ((c.stats.FlatSpellBlockMod ?? 0) > 0 && (m.fedAp >= 0.4 || m.ap >= 0.65)) v += 350
-    if ((c.stats.FlatArmorMod ?? 0) > 0 && (m.fedAd >= 0.4 || m.ad >= 0.65)) v += 350
-    if (c.grievous && m.heal >= 0.55) v += 350
-    return v
-  }
+  const value = (c: ItemInfo): number => c.total + (prefer?.(c) ? 350 : 0)
   let best: ItemInfo | null = null
   const visit = (it: ItemInfo): void => {
     for (const compId of it.from) {
@@ -590,13 +618,34 @@ export function buildItemPlan(
     .sort((a, b) => b.score - a.score)
 
   // Objet suivant mesuré (3e au 6e objet) : classement des candidats après les objets `taken`
-  // (et ceux possédés hors plan), selon la partie, corrigé par les règles, les adversaires précis
-  // et tes parties. `extra` : candidats en plus de la réserve (le 3e objet du cœur).
+  // (et ceux possédés hors plan), selon la partie, les adversaires précis, la défense mesurée face à
+  // une menace et tes parties. `extra` : candidats en plus de la réserve (le 3e objet du cœur).
+  // Depuis le 1er décembre 2026, plus aucune règle écrite à la main ici (poids 0,15 en partie calme,
+  // jusqu'à 1 face à une menace) : seulement des mesures, toutes en victoires (×NEXT_SCALE).
   const contexts = nextContexts(liveThreat)
-  const emergency = Math.max(m.fedAp, m.fedAd, m.behind)
-  // Poids des règles écrites à la main : faible en partie calme (les mesures, vérifiées chaque
-  // nuit, décident ; 0,25 avant le 20 novembre 2026), entier en cas d'urgence.
-  const ruleWeight = 0.15 + 0.85 * emergency
+  // Défense face à une menace (meta.defense) : gain mesuré des achats défensifs adaptés, à or égal
+  // (RM face à un adversaire AP très en avance, armure face à un AD, résistances ou PV quand
+  // l'équipe est en retard), là seulement où il est nettement positif ; selon l'intensité de la
+  // menace dans cette partie.
+  const fedFoe = threat.fed ?? threat.focus
+  const defenseOf = (it: ItemInfo): { bonus: number; reason?: string } => {
+    const gain = nextModel.defenseGain
+    if (!gain) return { bonus: 0 }
+    const s = it.stats
+    const mr = (s.FlatSpellBlockMod ?? 0) > 0
+    const armor = (s.FlatArmorMod ?? 0) > 0
+    const hp = (s.FlatHPPoolMod ?? 0) > 0
+    const fed = fedFoe ? `vs ${fedFoe.champ.label}` : undefined
+    const cases: [number, string | undefined][] = [
+      [mr ? gain.fedAp * m.fedAp : 0, fed],
+      [armor ? gain.fedAd * m.fedAd : 0, fed],
+      [mr || armor || hp ? gain.behind * m.behind : 0, tr('équipe en retard', 'team behind')],
+      [it.grievous ? gain.heal * m.heal : 0, tr('anti-soins', 'anti-heal')]
+    ]
+    const [value, why] = cases.sort((a, b) => b[0] - a[0])[0]
+    const bonus = NEXT_SCALE * value
+    return { bonus, reason: bonus >= 0.1 ? why : undefined }
+  }
   const parts = new Map<number, ScoreParts>()
   const partsOf = (it: ItemInfo): ScoreParts => {
     let p = parts.get(it.id)
@@ -605,10 +654,13 @@ export function buildItemPlan(
   }
   const keyOf = (it: ItemInfo): string => nextKey.get(norm(it.name)) ?? it.name
   // `free` : objet possédé qu'on envisage de revendre (fin de build) : il redevient candidat.
+  // `measuredOnly` : sans l'affinité non mesurée avec les augments (remplacement d'un objet du
+  // cœur, qui demande un gain net : une règle écrite à la main ne doit pas le décider seule).
   const rankNext = (
     taken: ItemInfo[],
     extra: ItemInfo[] = [],
-    free: ItemInfo | null = null
+    free: ItemInfo | null = null,
+    measuredOnly = false
   ): Scored[] => {
     const owned = free ? ownedLegendaries.filter((o) => o.id !== free.id) : ownedLegendaries
     const offPlan = owned.filter((o) => !taken.some((t) => t.id === o.id))
@@ -622,7 +674,8 @@ export function buildItemPlan(
     const est = new Map<number, NextEstimate>()
     for (const c of avail) {
       const e = nextEstimate(nextStats, keyOf(c), have, contexts)
-      if (e) est.set(c.id, e)
+      // (l'objet possédé qu'on envisage de revendre garde son estimation, même rare.)
+      if (e && (e.games >= NEXT_ITEM_MIN || c.id === free?.id)) est.set(c.id, e)
     }
     const usable = avail.filter((c) => !est.get(c.id)?.excluded)
     const values = usable
@@ -639,16 +692,24 @@ export function buildItemPlan(
           ? Math.max(-NEXT_CAP, Math.min(NEXT_CAP, NEXT_SCALE * (nextScore(e, nextModel) - mean)))
           : Math.max(-NEXT_CAP, floor)
         const startedComp = startedComponents.find((x) => buildsFrom(gd, c, x.id))
+        const defense = defenseOf(c)
+        // Adversaires précis : écart mesuré × coefficient du réglage, en victoires comme le reste
+        // (le facteur 6 d'avant, écrit à la main, les comptait quatre fois moins).
+        const counter = Math.max(-COUNTER_CAP, Math.min(COUNTER_CAP, NEXT_SCALE * p.counterLift))
         const score =
-          ruleWeight * p.rule +
           part +
-          p.healPenalty +
-          p.counter +
-          p.personal +
+          defense.bonus +
+          counter +
+          p.personal -
+          (measuredOnly ? p.personalFit : 0) +
           (startedComp ? 0.5 : 0)
         const reason = startedComp
           ? `${tr('termine', 'completes')} ${startedComp.label}`
-          : reasonOf(p, e ? nextReason(gd, e, nextModel) : undefined)
+          : reasonOf(
+              { ...p, ruleReason: defense.reason },
+              e ? nextReason(gd, e, nextModel) : undefined,
+              !measuredOnly
+            )
         return { item: c, score, reason, defensive: p.defensive }
       })
       .sort((a, b) => b.score - a.score)
@@ -671,7 +732,7 @@ export function buildItemPlan(
     !coreSteps.slice(2).some((s) => ownsId(s.item.id))
   ) {
     const second = coreSteps[1].item
-    const ranked = rankNext(core.slice(0, 1), [second, ...core.slice(2)])
+    const ranked = rankNext(core.slice(0, 1), [second, ...core.slice(2)], null, true)
     const best = ranked[0]
     const secondScore = ranked.find((s) => s.item.id === second.id)?.score ?? -Infinity
     if (best && best.item.id !== second.id && best.score - secondScore >= NEXT_SECOND) {
@@ -694,7 +755,9 @@ export function buildItemPlan(
     const third = coreSteps[2].item
     const ranked = rankNext(
       coreSteps.slice(0, 2).map((s) => s.item),
-      [third]
+      [third],
+      null,
+      true
     )
     const best = ranked[0]
     const thirdScore = ranked.find((s) => s.item.id === third.id)?.score ?? -Infinity
@@ -745,7 +808,15 @@ export function buildItemPlan(
   }
 
   // Bottes.
-  const boots = chooseBoots(gd, resolve(build.boots), build.archetype, threat, !!build.bootsLocked)
+  // (bottes mesurées : choisies par les données selon le contexte, ou options mesurées pour ce
+  // champion dont celle du build reste la meilleure ici ; les règles seulement sans mesure.)
+  const boots = chooseBoots(
+    gd,
+    resolve(build.boots),
+    build.archetype,
+    threat,
+    !!build.bootsLocked || (build.choices?.boots?.length ?? 0) >= 2
+  )
   const steps: BuildStep[] = []
   // Familier de jungle : premier achat de la partie.
   const pet = build.pet ? gd.itemsByName.get(norm(build.pet)) : undefined
@@ -846,13 +917,21 @@ export function buildItemPlan(
     !plannedLegendaries().some((i) => i.grievous)
   ) {
     const target = gd.itemsByName.get(norm(ANTI_HEAL[build.archetype].final))
-    // Objet anti-soins imposé face aux soins, sauf si la mesure le contredit : pour ce champion,
-    // il gagne moins face aux équipes qui soignent (et la mesure se vérifie le lendemain).
-    const measured =
+    // Objet anti-soins imposé face aux soins : seulement si la collecte mesure qu'il fait gagner
+    // dans ces parties (achats anti-soins face aux équipes qui soignent, tous champions du poste,
+    // meta.defense.heal ; ou ce champion, +0,3 point), et pas si ce champion y perd nettement. Avant
+    // le 1er décembre 2026 : imposé d'office sauf si la mesure le contredisait. Champion sans aucune
+    // mesure : règle d'avant, tant que la collecte ne l'a pas mesurée perdante.
+    const own =
       target && nextStats && nextModel.slope >= 0.3
-        ? (nextStats.ctx.heal?.[keyOf(target)]?.[1] ?? 0)
+        ? (nextStats.ctx.heal?.[keyOf(target)]?.[1] ?? 0) * nextModel.slope
         : 0
-    if (measured > -0.003) antiHealTarget = target
+    const healGain = nextModel.defenseGain?.heal ?? 0
+    const measured = !!nextStats || !!build.situational
+    if (
+      measured ? (healGain > 0 || own >= 0.003) && own > -0.003 : (nextModel.defense?.heal ?? 1) > 0
+    )
+      antiHealTarget = target
   }
   if (
     antiHealTarget &&
@@ -885,8 +964,14 @@ export function buildItemPlan(
   }
 
   // Composant anti-soins tôt (avant le 2e objet légendaire) : toujours celui de l'objet anti-soins
-  // prévu, pour que l'or investi serve plus tard.
-  if (m.heal >= 0.5 && ownedLegendaries.length < 2 && !ownedItems.some((i) => i.grievous)) {
+  // prévu, pour que l'or investi serve plus tard. Règle (moment non mesuré) : seulement sans objet
+  // suivant mesuré, qui place lui-même l'anti-soins à son rang.
+  if (
+    !nextStats &&
+    m.heal >= 0.5 &&
+    ownedLegendaries.length < 2 &&
+    !ownedItems.some((i) => i.grievous)
+  ) {
     const plannedAntiHeal = [...plannedLegendaries()].find((i) => i.grievous)
     const comp = plannedAntiHeal ? antiHealComponentOf(gd, plannedAntiHeal) : undefined
     if (comp && plannedAntiHeal) {
@@ -982,7 +1067,8 @@ export function buildItemPlan(
     }
     if (best && best.gain >= SWAP_MIN) {
       // Pourquoi revendre : anti-soins face à une équipe qui soigne peu, sinon la raison de l'achat.
-      const useless = partsOf(best.sell).healPenalty < 0
+      // (règle seulement sans objet suivant mesuré, comme le malus lui-même.)
+      const useless = !nextStats && partsOf(best.sell).healPenalty < 0
       return {
         sell: best.sell,
         buy: best.buy.item,
@@ -1003,6 +1089,41 @@ export function buildItemPlan(
     return null
   }
 
+  // Inventaire complet : 5 légendaires et des bottes (ou 6 légendaires sans bottes). Les objets
+  // prévus pas encore achetés n'ont plus de place (le joueur a acheté hors plan) : ils passent en
+  // tête de « Si besoin », et le prochain achat devient un échange ou un élixir (plus bas) au lieu
+  // d'un objet impossible à acheter.
+  if (ownedLegendaries.length >= (ownedBoots ? MAX_LEGENDARIES : MAX_LEGENDARIES + 1)) {
+    const leftover = steps
+      .filter((s) => !s.owned && (s.item.isLegendary || s.item.isBoots))
+      .filter((s) => !alternatives.some((a) => a.item.id === s.item.id))
+      .map((s): BuildStep => ({ ...s, kind: 'situational', swapped: false }))
+    alternatives.unshift(...leftover)
+    alternatives.splice(4)
+    for (let i = steps.length - 1; i >= 0; i--) if (!steps[i].owned) steps.splice(i, 1)
+  }
+
+  // Composant défensif d'abord, là seulement où la défense est mesurée gagnante (sinon : règle
+  // d'avant, pour un champion sans aucune mesure ; méta sans cette mesure : le plus cher d'abord).
+  const gain = nextModel.defenseGain
+  const measuredAny = !!nextStats || !!build.situational
+  const preferComponent = (c: ItemInfo): boolean => {
+    const mr = (c.stats.FlatSpellBlockMod ?? 0) > 0
+    const armor = (c.stats.FlatArmorMod ?? 0) > 0
+    if (measuredAny || gain)
+      return (
+        !!gain &&
+        ((mr && gain.fedAp * m.fedAp >= 0.004) ||
+          (armor && gain.fedAd * m.fedAd >= 0.004) ||
+          (c.grievous && gain.heal * m.heal >= 0.004))
+      )
+    return (
+      (mr && (m.fedAp >= 0.4 || m.ap >= 0.65)) ||
+      (armor && (m.fedAd >= 0.4 || m.ad >= 0.65)) ||
+      (c.grievous && m.heal >= 0.55)
+    )
+  }
+
   // Prochain achat.
   let next: NextBuy | null = null
   const pending = steps.find((s) => !s.owned)
@@ -1016,7 +1137,7 @@ export function buildItemPlan(
       affordable,
       component: affordable
         ? null
-        : bestComponent(gd, pending.item, currentGold, new Map(inventory), threat)
+        : bestComponent(gd, pending.item, currentGold, new Map(inventory), preferComponent)
     }
     // Inventaire plein (6 emplacements hors balise) et aucun composant à compléter : il faut vendre.
     const slotsUsed = (me.items ?? []).filter((it) => it.slot < 6).length
@@ -1074,7 +1195,9 @@ export function buildItemPlan(
     }
   }
 
-  return { starter, steps, alternatives, next, unresolved: Array.from(new Set(unresolved)) }
+  // « Si besoin » : jamais un objet déjà acheté.
+  const shown = alternatives.filter((a) => !ownsId(a.item.id))
+  return { starter, steps, alternatives: shown, next, unresolved: Array.from(new Set(unresolved)) }
 }
 
 export interface PurchaseAlert {

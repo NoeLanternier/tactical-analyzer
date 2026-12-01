@@ -49,7 +49,8 @@ const CHOICE_LABEL: Record<ProvenChoice, [string, string]> = {
 const DEFENSE_LABEL: Record<keyof DefenseProof, [string, string]> = {
   fedAp: ['RM face à une menace magique', 'MR vs a magic threat'],
   fedAd: ['armure face à une menace physique', 'armor vs a physical threat'],
-  behind: ['défense quand l’équipe est en retard', 'defense when the team is behind']
+  behind: ['défense quand l’équipe est en retard', 'defense when the team is behind'],
+  heal: ['anti-soins face à une équipe qui soigne', 'anti-heal vs a healing team']
 }
 
 /** Gain mesuré en ligne courte : « +1,2 pt (± 0,8) ». */

@@ -2,6 +2,7 @@ import type { RiotStartBundles } from '../../../shared/types'
 import type { JunglerBuild } from '../data/junglers'
 import type { GameData } from './gameData'
 import { norm } from './normalize'
+import { DEFAULT_PRIORS, shrunk, type Priors } from './stats'
 import { clientPosition, defaultStart, isMode, mapOf, type Role } from './role'
 import { riotStartFor } from '../../../shared/riotStart'
 import { MODES } from '../../../shared/modes'
@@ -53,7 +54,8 @@ export function chooseStart(
   gd: GameData,
   build: JunglerBuild,
   role: Role,
-  riot: RiotStartBundles | null
+  riot: RiotStartBundles | null,
+  priors: Priors = DEFAULT_PRIORS
 ): StartPlan {
   const stats = new Map((build.startOptions ?? []).map((o) => [keyOf(o.items), o]))
   const withStats = (items: string[], fromRiot: boolean): StartChoice => {
@@ -83,11 +85,14 @@ export function chooseStart(
       withStats(build.start?.length ? build.start : defaultStart(build.archetype, role), false)
     ]
   }
-  // Choix : le meilleur taux de victoire parmi les départs assez joués (15 % des parties et
-  // 30 parties), sinon le premier (celui que la boutique met en avant, ou le plus joué).
-  const solid = list.filter((c) => (c.share ?? 0) >= 0.15 && (c.games ?? 0) >= 30)
-  const chosen = solid.length
-    ? solid.reduce((a, b) => ((b.winRate ?? 0) > (a.winRate ?? 0) ? b : a))
-    : list[0]
+  // Choix : le premier (celui que la boutique met en avant, ou le plus joué), sauf si un autre
+  // gagne nettement plus (0,3 point), taux lissés selon le nombre de parties avec la force mesurée
+  // par la collecte (avant le 1er décembre 2026 : meilleur taux brut dès 30 parties, du hasard).
+  const prior = build.winRate ?? 0.5
+  const k = priors.start
+  const est = (c: StartChoice): number =>
+    c.games && c.winRate !== null ? shrunk(c.games, c.winRate, prior, k) : prior
+  const best = list.reduce((a, b) => (est(b) > est(a) ? b : a), list[0])
+  const chosen = est(best) - est(list[0]) >= 0.003 ? best : list[0]
   return { chosen, others: list.filter((c) => c !== chosen), source }
 }

@@ -121,19 +121,6 @@ function resolveRiot(
   return { runes, primary, sub, shards }
 }
 
-// Familles de clés de voûte, pour choisir entre plusieurs pages recommandées par Riot.
-const SUSTAINED = ['Conqueror', 'Lethal Tempo', 'Grasp of the Undying', 'Press the Attack']
-const BURST = ['Electrocute', 'Dark Harvest', 'Hail of Blades', 'First Strike', 'Arcane Comet']
-const TANKY = ['Aftershock', 'Guardian']
-
-function keystoneFit(name: string, threat: ThreatProfile): number {
-  const m = threat.metrics
-  if (SUSTAINED.includes(name)) return m.tanky * 0.6
-  if (BURST.includes(name)) return (1 - m.tanky) * 0.4
-  if (TANKY.includes(name)) return m.burst * 0.3 + m.cc * 0.2
-  return 0.1
-}
-
 /** Les patchs "16.21.1" et "16.21" correspondent. */
 export function samePatch(version: string, patch: string): boolean {
   return version.split('.').slice(0, 2).join('.') === patch
@@ -155,12 +142,10 @@ export function buildRunePage(
 ): ResolvedRunePage | null {
   const reasons: string[] = []
   const tactique = build ? resolveSpec(gd, build.runes) : null
-  const riotSorted = riotPages
-    .map((p) => resolveRiot(gd, p))
-    .filter((p): p is NonNullable<typeof p> => !!p)
-    .map((p, index) => ({ p, score: keystoneFit(p.runes[0].name, threat) - index * 0.05 }))
-    .sort((a, b) => b.score - a.score)
-  const riot = riotSorted[0]?.p ?? null
+  // Pages de Riot : dans l'ordre de Riot (ses propres données). Avant le 1er décembre 2026, la clé
+  // de voûte était choisie par une règle écrite à la main selon la composition adverse.
+  const riot =
+    riotPages.map((p) => resolveRiot(gd, p)).find((p): p is NonNullable<typeof p> => !!p) ?? null
 
   const upToDate = samePatch(gd.version, metaPatch)
   const order: ('tactique' | 'riot')[] =
@@ -181,16 +166,14 @@ export function buildRunePage(
     reasons.push(
       `${tr('Recommandation Riot', 'Riot recommendation')} (patch ${gd.version.split('.').slice(0, 2).join('.')})`
     )
-  if (chosen === 'riot' && riotSorted.length > 1)
-    reasons.push(
-      tr('Clé de voûte choisie selon la composition adverse', 'Keystone picked for the enemy team')
-    )
 
-  // Adaptation des fragments.
+  // Adaptation des fragments : règle, seulement pour la base intégrée d'un ancien patch. La page de
+  // la méta (fragments les plus gagnants mesurés, adaptés au contexte par choices.ts) et celle de
+  // Riot gardent leurs fragments.
   const shards = [...base.shards]
   const m = threat.metrics
   const isTank = build?.archetype === 'TANK'
-  if (threat.enemies.length > 0) {
+  if (threat.enemies.length > 0 && chosen === 'tactique' && !upToDate) {
     if (m.cc >= 0.6 && shards[2] !== SHARDS.tenacity) {
       shards[2] = SHARDS.tenacity
       reasons.push(

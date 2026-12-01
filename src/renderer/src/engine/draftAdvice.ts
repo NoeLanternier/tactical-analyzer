@@ -570,17 +570,17 @@ export function computeDraftAdvice(
         )
       )
     const winRate = sigmoid(z)
-    // Peu de parties à ce poste : pick moins sûr (jusqu'à −1 point sous 200 parties).
+    // Peu de parties à ce poste : signalé (lowData), sans malus. Le lissage ramène déjà le taux d'un
+    // champion peu joué vers la moyenne, et le réglage mesure ce poids ; le malus d'avant (jusqu'à
+    // −1 point sous 200 parties, règle écrite à la main) pénalisait deux fois.
     const games = s?.games ?? 0
-    const unsure = games < LOW_DATA_GAMES ? -0.01 * (1 - games / LOW_DATA_GAMES) : 0
-    if (unsure <= -0.002) factors.push({ kind: 'data', points: unsure })
     if (Math.abs(fit) >= 0.002) factors.push({ kind: 'team', points: fit })
     if (Math.abs(comfort) >= 0.002) factors.push({ kind: 'mastery', points: comfort })
     if (Math.abs(mine) >= 0.002) factors.push({ kind: 'personal', points: mine })
     return {
       champ: c,
       winRate,
-      score: winRate + fit + comfort + mine + unsure,
+      score: winRate + fit + comfort + mine,
       reasons,
       factors,
       inPool: poolIds.has(c.key),

@@ -30,6 +30,7 @@ export function AnalysisTab({ t }: { t: TactiqueState }): ReactElement | null {
   const kind = main && main.ap >= 0.5 ? 'fedAp' : 'fedAd'
   const proof = t.catalog.defense?.[kind]
   const trusted = (t.catalog.nextModel?.defense ?? { fedAp: 1, fedAd: 1, behind: 1 })[kind] > 0
+  // (gain mesuré : c'est lui que le build ajoute aux objets défensifs adaptés.)
   const defenseLine = !trusted
     ? tr(
         'Le build prend les objets qui gagnent le plus dans ces parties ; la défense ne s’y est pas montrée plus gagnante.',
@@ -37,8 +38,8 @@ export function AnalysisTab({ t }: { t: TactiqueState }): ReactElement | null {
       )
     : proof
       ? tr(
-          `La défense contre ses dégâts passe en priorité : elle gagne dans ces parties (+${fmtNumber(proof.gain * 100, 1)} pt).`,
-          `Defense against their damage comes first: it wins in these games (+${fmtNumber(proof.gain * 100, 1)} pts).`
+          `La défense contre ses dégâts gagne dans ces parties (+${fmtNumber(proof.gain * 100, 1)} pt) : le build en tient compte.`,
+          `Defense against their damage wins in these games (+${fmtNumber(proof.gain * 100, 1)} pts): the build accounts for it.`
         )
       : tr(
           'Le build donne la priorité à la défense contre lui.',

@@ -251,8 +251,8 @@ export interface NextGain {
   gain: number
   se: number
 }
-/** Situations où la défense est mesurée (voir Catalog.defense). */
-export type DefenseKind = 'fedAp' | 'fedAd' | 'behind'
+/** Situations où la défense est mesurée (voir Catalog.defense) ; heal : anti-soins face aux soins. */
+export type DefenseKind = 'fedAp' | 'fedAd' | 'behind' | 'heal'
 export type DefenseProof = Partial<Record<DefenseKind, NextGain>>
 /** Choix de début de partie vérifiés sur les parties du lendemain (backtest.choices). */
 export type ProvenChoice = 'runes' | 'boots' | 'start' | 'skills' | 'pet' | 'bootsT' | 'spells'
@@ -417,7 +417,8 @@ export function mergeOverride(
         ...nextModel,
         swaps: swapsHelp(backtest?.swap),
         second: proven(backtest?.next?.ranks?.['1']),
-        defense: defenseTrust(defense)
+        defense: defenseTrust(defense),
+        defenseGain: defenseGain(defense)
       },
       defense,
       priors: priors ?? base.priors,
@@ -861,7 +862,7 @@ function parseChoiceProofs(raw: any): Partial<Record<ProvenChoice, ChoiceProof>>
 function parseDefense(raw: any): DefenseProof | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const out: DefenseProof = {}
-  for (const kind of ['fedAp', 'fedAd', 'behind'] as DefenseKind[]) {
+  for (const kind of ['fedAp', 'fedAd', 'behind', 'heal'] as DefenseKind[]) {
     const g = gainOf(raw[kind])
     if (g) out[kind] = g
   }
@@ -880,12 +881,20 @@ export const harmful = (g: NextGain | null | undefined, min = 300): boolean =>
  * pas (0). Méta sans cette mesure (ancienne) : comme avant (1 partout).
  */
 export function defenseTrust(d?: DefenseProof): NonNullable<NextModel['defense']> {
-  if (!d) return { fedAp: 1, fedAd: 1, behind: 1 }
+  if (!d) return { fedAp: 1, fedAd: 1, behind: 1, heal: 1 }
   return {
     fedAp: proven(d.fedAp, 100) ? 1 : 0,
     fedAd: proven(d.fedAd, 100) ? 1 : 0,
-    behind: proven(d.behind, 100) ? 1 : 0
+    behind: proven(d.behind, 100) ? 1 : 0,
+    // (anti-soins pas encore mesuré par la collecte : règle d'avant, pour les champions sans mesure.)
+    heal: !d.heal || proven(d.heal, 100) ? 1 : 0
   }
+}
+
+/** Gain mesuré de la défense face à une menace, là où il est nettement positif (sinon 0). */
+export function defenseGain(d?: DefenseProof): NonNullable<NextModel['defenseGain']> {
+  const g = (x?: NextGain): number => (x && proven(x, 100) ? x.gain : 0)
+  return { fedAp: g(d?.fedAp), fedAd: g(d?.fedAd), behind: g(d?.behind), heal: g(d?.heal) }
 }
 
 /**
