@@ -216,6 +216,21 @@ export interface BacktestSummary {
   swap?: SwapBacktest
   /** Runes, bottes, départ, compétences… : option conseillée suivie ou non, à champion égal. */
   choices?: Partial<Record<ProvenChoice, ChoiceProof>>
+  /** Choix du champion : draft favorable ou non, force du champion forte ou non (backtest.draft). */
+  draft?: DraftProof
+}
+
+/**
+ * Choix du champion jugé sur les parties du lendemain : parties où la draft (adversaire direct,
+ * alliés et adversaires, composition, équilibre de l'équipe) le favorisait d'au moins 0,5 point
+ * contre celles où elle le défavorisait, en victoires en plus de ce que prévoit sa force ; et de
+ * même pour sa force (méta), d'au moins 1 point, à draft égale. `predicted` : écart prévu par le
+ * moteur (proche du gain observé : le bon poids).
+ */
+export type DraftGain = NextGain & { predicted: number }
+export interface DraftProof {
+  draft?: DraftGain
+  meta?: DraftGain
 }
 
 /**
@@ -805,8 +820,20 @@ function parseBacktest(raw: any): BacktestSummary | undefined {
     items: { high, low },
     ...(parseNextBacktest(raw.next) ? { next: parseNextBacktest(raw.next) } : {}),
     ...(parseSwap(raw.swap) ? { swap: parseSwap(raw.swap) } : {}),
-    ...(parseChoiceProofs(raw.choices) ? { choices: parseChoiceProofs(raw.choices) } : {})
+    ...(parseChoiceProofs(raw.choices) ? { choices: parseChoiceProofs(raw.choices) } : {}),
+    ...(parseDraftProof(raw.draft) ? { draft: parseDraftProof(raw.draft) } : {})
   }
+}
+
+function parseDraftProof(raw: any): DraftProof | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const out: DraftProof = {}
+  for (const part of ['draft', 'meta'] as const) {
+    const g = gainOf(raw[part])
+    const predicted = num(raw[part]?.predicted)
+    if (g && predicted !== null) out[part] = { ...g, predicted }
+  }
+  return out.draft || out.meta ? out : undefined
 }
 
 /** Gain mesuré bien formé, sinon null. */

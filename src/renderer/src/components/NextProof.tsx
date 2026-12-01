@@ -5,6 +5,7 @@ import {
   swapsHelp,
   type ChoiceProof,
   type DefenseProof,
+  type DraftProof,
   type NextBacktest,
   type NextGain,
   type ProvenChoice,
@@ -58,6 +59,50 @@ function GainText({ g }: { g: NextGain }): ReactElement {
       <b className={tone(g)}>{pts(g.gain)}</b>
       {` (± ${fmtNumber(2 * g.se * 100, 1)})`}
     </>
+  )
+}
+
+/**
+ * Choix du champion vérifié sur les parties du lendemain (backtest.draft) : ce que la draft et la
+ * force du champion ont réellement rapporté, comparé à ce que le moteur prévoyait.
+ */
+export function DraftProofText({ d }: { d?: DraftProof }): ReactElement | null {
+  if (!d?.draft && !d?.meta) return null
+  const ratio = (g: { gain: number; predicted: number }): string =>
+    g.predicted > 0.002
+      ? tr(
+          ` · retrouvé à ${fmtPct(Math.max(0, g.gain / g.predicted))} (100 % : poids exact)`,
+          ` · found at ${fmtPct(Math.max(0, g.gain / g.predicted))} (100%: exact weight)`
+        )
+      : ''
+  return (
+    <div className="mb-2 text-[10px] leading-snug text-slate-400">
+      <p className="mb-1 text-slate-500">
+        {tr(
+          'Choix du champion, jugé sur les parties du lendemain (victoires en plus, chaque part à l’autre égale) :',
+          'Champion choice, judged on the next day’s games (extra wins, each part with the other held equal):'
+        )}
+      </p>
+      {d.draft && (
+        <p>
+          {tr(
+            'Draft favorable (adversaire direct, alliés et adversaires, composition, équilibre) contre défavorable ',
+            'Favorable vs unfavorable draft (direct opponent, allies and enemies, composition, balance) '
+          )}
+          <GainText g={d.draft} />
+          {tr(`, prévu ${pts(d.draft.predicted)}`, `, predicted ${pts(d.draft.predicted)}`)}
+          {ratio(d.draft)}
+        </p>
+      )}
+      {d.meta && (
+        <p>
+          {tr('Champion fort contre faible (méta) ', 'Strong vs weak champion (meta) ')}
+          <GainText g={d.meta} />
+          {tr(`, prévu ${pts(d.meta.predicted)}`, `, predicted ${pts(d.meta.predicted)}`)}
+          {ratio(d.meta)}
+        </p>
+      )}
+    </div>
   )
 }
 

@@ -11,7 +11,10 @@ export const TUNING_KEYS = [
   'famCtx',
   'choiceBase',
   'choiceCtx',
-  'counter'
+  'counter',
+  // (ajoutés le 1er décembre 2026 : absents des métas plus anciennes, ils valent 1)
+  'comp',
+  'fit'
 ] as const
 export type TuningKey = (typeof TUNING_KEYS)[number]
 

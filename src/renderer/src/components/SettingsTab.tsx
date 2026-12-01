@@ -6,7 +6,7 @@ import { Card, Toggle } from './ui'
 import { TUNING_KEYS, type TuningKey } from '../engine/tuning'
 import { ROLES, roleLabel } from '../engine/role'
 import { RIOT_COMPLIANT } from '../../../shared/edition'
-import { NextProof } from './NextProof'
+import { DraftProofText, NextProof } from './NextProof'
 
 const TUNING_LABEL: Record<TuningKey, [string, string]> = {
   pick: ['Force du champion', 'Champion strength'],
@@ -16,7 +16,9 @@ const TUNING_LABEL: Record<TuningKey, [string, string]> = {
   famCtx: ['Famille selon l’adversaire', 'Family vs enemy team'],
   choiceBase: ['Runes, bottes, familier', 'Runes, boots, pet'],
   choiceCtx: ['… selon l’adversaire', '… vs enemy team'],
-  counter: ['Objets face aux adversaires', 'Items vs enemies']
+  counter: ['Objets face aux adversaires', 'Items vs enemies'],
+  comp: ['Composition adverse', 'Enemy composition'],
+  fit: ['Équilibre de l’équipe', 'Team balance']
 }
 
 /** Backtest de la méta et poids du moteur réglés chaque nuit. */
@@ -56,6 +58,7 @@ function EngineCard({ t }: { t: TactiqueState }): ReactElement | null {
           </p>
         </div>
       )}
+      {bt && <DraftProofText d={bt.draft} />}
       {bt && (
         <NextProof
           bt={bt.next}
@@ -107,8 +110,7 @@ function EngineCard({ t }: { t: TactiqueState }): ReactElement | null {
             )}
           </p>
           <ul className="grid grid-cols-2 gap-x-2">
-            {/* Force du champion : lissée selon le nombre de parties dans l'app (draftAdvice). */}
-            {TUNING_KEYS.filter((k) => k !== 'pick').map((k) => {
+            {TUNING_KEYS.map((k) => {
               const w = tuning.weights[k]
               const color =
                 w < 0.8 ? 'text-orange-300' : w > 1.2 ? 'text-emerald-300' : 'text-slate-300'

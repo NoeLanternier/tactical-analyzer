@@ -364,9 +364,11 @@ export function computeDraftAdvice(
     const reasons: string[] = []
     const factors: PickFactor[] = []
     const base = s ? baseOf(s) : prior.mean
-    // Force du champion : déjà ramenée vers la moyenne selon le nombre de parties (lissage
-    // bayésien empirique), d'où pas de coefficient du pipeline ici (mesuré avec un lissage faible).
-    let z = logit(base)
+    // Force du champion : taux du patch ramené vers la moyenne selon le nombre de parties (lissage
+    // bayésien empirique, comme la collecte), puis multiplié par son coefficient mesuré chaque nuit
+    // sur les parties du lendemain (tactique-meta, src/tuning.mjs) : selon le poste, l'écart de
+    // force prédit plus ou moins la victoire (support : nettement moins que son écart).
+    let z = logit(clamp(prior.mean + tw(catalog.tuning, 'pick') * (base - prior.mean), 0.05, 0.95))
     // Chaque critère est noté par son effet en points de taux de victoire.
     let last = sigmoid(z)
     const factor = (kind: PickFactor['kind']): void => {
@@ -455,11 +457,13 @@ export function computeDraftAdvice(
       }
 
       // Composition adverse : taux de victoire mesuré face à ce type d'équipe.
+      // (coefficient mesuré chaque nuit, comme les autres critères.)
       const comp = compShift(s, base)
-      if (comp.shift !== 0) {
-        z = logit(clamp(sigmoid(z) + comp.shift, 0.05, 0.95))
+      const compShiftW = tw(catalog.tuning, 'comp') * comp.shift
+      if (compShiftW !== 0) {
+        z = logit(clamp(sigmoid(z) + compShiftW, 0.05, 0.95))
         factor('comp')
-        if (comp.best && Math.abs(comp.shift) >= 0.006) reasons.push(comp.best)
+        if (comp.best && Math.abs(compShiftW) >= 0.006) reasons.push(comp.best)
       }
     }
 
@@ -468,7 +472,8 @@ export function computeDraftAdvice(
     if (openEnemyJunglers.length) {
       const risk = blindOf(c, s, base)
       const cov = Math.min(1, risk.coverage / 0.6)
-      const loss = cov * risk.loss + (1 - cov) * meanBlindLoss
+      // (affrontements : même coefficient mesuré que l'adversaire direct.)
+      const loss = tw(catalog.tuning, 'vs') * (cov * risk.loss + (1 - cov) * meanBlindLoss)
       if (loss > 0) {
         z = logit(clamp(sigmoid(z) - COUNTER_PICK_RATE * loss, 0.05, 0.95))
         factor('blind')
@@ -501,7 +506,7 @@ export function computeDraftAdvice(
         apPart += F.ap * (mine!.ap - F.center.ap[0]) * (a.ap - F.center.ap[1])
         tankPart += F.tank * (mine!.tank - F.center.tank[0]) * (a.tank - F.center.tank[1])
       }
-      fit = clamp(apPart + tankPart, -FIT_CAP, FIT_CAP)
+      fit = clamp(apPart + tankPart, -FIT_CAP, FIT_CAP) * tw(catalog.tuning, 'fit')
       const magic = !!mine && mine.ap >= F.center.ap[0]
       if (apPart >= 0.005)
         reasons.push(
@@ -666,7 +671,8 @@ export function computeDraftAdvice(
       let laneCost = 0
       const laneShare = s && s.games >= 50 ? Math.min(0.6, (s.games / totalGames) * open) : 0
       if (s && laneShare > 0) {
-        const strength = baseOf(s) - prior.mean
+        // (force et affrontement avec leurs coefficients mesurés, comme pour les picks.)
+        const strength = tw(catalog.tuning, 'pick') * (baseOf(s) - prior.mean)
         let matchup = 0
         let worst: { mine: ChampInfo; effect: number; cell: [number, number] } | null = null
         for (const { champ: mine, weight } of targets) {
@@ -684,7 +690,7 @@ export function computeDraftAdvice(
           if (cell[0] >= 20 && effect >= 0.004 && (!worst || effect > worst.effect))
             worst = { mine, effect, cell }
         }
-        laneCost = Math.max(0, strength + matchup)
+        laneCost = Math.max(0, strength + tw(catalog.tuning, 'vs') * matchup)
         laneValue = laneShare * laneCost
         if (laneShare >= 0.03 || strength >= 0.01)
           reasons.push(
