@@ -9,3 +9,6 @@ sauvegarde-v1
 _a_supprimer
 meta-pipeline
 test-local
+
+# Cache de compilation TypeScript (tsc)
+*.tsbuildinfo

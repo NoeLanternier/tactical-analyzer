@@ -47,8 +47,9 @@ export function parseTuning(data: unknown): EngineTuning | undefined {
   const weights = {} as Record<TuningKey, number>
   for (const k of TUNING_KEYS) {
     const v = given[k]
-    // (borne de la collecte : 3, voir tactique-meta src/tuning.mjs)
-    weights[k] = typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(3, v)) : 1
+    // (borne de la collecte : 5 depuis le 2 décembre 2026, 3 avant ; voir tactique-meta
+    // src/tuning.mjs)
+    weights[k] = typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(5, v)) : 1
   }
   return { games, weights }
 }
