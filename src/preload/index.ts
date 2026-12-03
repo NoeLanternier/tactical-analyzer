@@ -46,8 +46,6 @@ const api: TactiqueApi = {
   applyItemSet: (payload) => ipcRenderer.invoke('apply-item-set', payload),
   getRecommendedRunes: (championId, position, mapId) =>
     ipcRenderer.invoke('get-recommended-runes', championId, position, mapId),
-  swapWithBench: (championId) => ipcRenderer.invoke('swap-with-bench', championId),
-  reroll: () => ipcRenderer.invoke('reroll'),
   getRiotStart: (alias) => ipcRenderer.invoke('get-riot-start', alias),
   getChampionPool: () => ipcRenderer.invoke('get-champion-pool'),
   getRankedTier: () => ipcRenderer.invoke('get-ranked-tier'),

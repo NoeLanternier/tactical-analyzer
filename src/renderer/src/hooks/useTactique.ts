@@ -28,7 +28,6 @@ import {
 } from '../engine/choices'
 import {
   defaultCatalog,
-  forMode,
   getBuild,
   roleBaseCatalog,
   mergeOverride,
@@ -51,33 +50,19 @@ import { chooseStart, type StartPlan } from '../engine/start'
 import { analyzeThreat, findMe, type ThreatProfile } from '../engine/threat'
 import { META_PATCH, type JunglerBuild } from '../data/junglers'
 import { liveNudges, type Nudge } from '../engine/learning'
-import {
-  augmentAdvice,
-  augmentContext,
-  augmentItemBonus,
-  rankOffered,
-  type AugmentAdvice,
-  type OfferedAugment
-} from '../engine/augments'
 import { DEFAULT_BENCH_BY_ROLE } from '../engine/postgame'
 import { useReview, type ReviewState } from './useReview'
 import { useRemoteMeta } from './useRemoteMeta'
 import {
-  MODES,
   gameTypeOf,
-  modeOf,
   queueKind,
-  rulesFamily,
+  riftGame,
   type GameType,
-  type ModeKey,
   type QueueKind
-} from '../../../shared/modes'
+} from '../../../shared/queues'
 import {
-  augmentsUrl,
   clientPosition,
   detectRole,
-  isMode,
-  mapOf,
   readRole,
   roleLabel,
   roleMetaUrl,
@@ -144,10 +129,13 @@ export interface TactiqueState {
   currentGold: number
   runeSync: SyncState
   itemSetSync: SyncState
-  /** Poste joué (réglage, poste attribué en sélection ou détecté en partie), ou mode de jeu. */
+  /** Poste joué (réglage, poste attribué en sélection ou détecté en partie). */
   role: Role
-  /** Mode de la partie : 'sr' (Faille), un mode pris en charge, ou null (mode non pris en charge). */
-  mode: ModeKey | 'sr' | null
+  /**
+   * Partie sur la Faille aux règles des classées (classée, normale, contre l'IA, personnalisée) :
+   * sinon (ARAM, Swiftplay, modes…), l'app ne conseille pas et la partie ne compte nulle part.
+   */
+  supported: boolean
   /**
    * Partie en cours (file du client) : nature de la file et type pour les statistiques (null :
    * personnalisée, contre l'IA… jamais comptée ; ou file inconnue).
@@ -162,51 +150,6 @@ export interface TactiqueState {
   nudges: Nudge[]
   /** Alerte d'achat à la base (édition personnelle). */
   purchase: PurchaseAlert | null
-  /**
-   * ARAM Mayhem (édition personnelle) : augments proposés à ce palier (saisis dans l'overlay, le
-   * jeu ne les donne pas à l'app), classés pour ton champion, et augments déjà pris.
-   */
-  augments: AugmentSelection
-}
-
-export interface AugmentSelection {
-  offered: number[]
-  chosen: number[]
-  ranked: OfferedAugment[]
-  /** Augments conseillés pour ce champion avant la partie, par rareté (null : pas d'augments). */
-  advice: AugmentAdvice | null
-  setOffered: (ids: number[]) => void
-  choose: (id: number) => void
-  remove: (id: number) => void
-}
-
-/**
- * Augments pris, gardés le temps de la partie (l'app peut redémarrer en pleine partie) ; effacés à
- * chaque nouvelle sélection des champions.
- */
-const AUG_KEY = 'tactique-augments'
-const NO_IDS: number[] = []
-function readChosen(): { champ: string; ids: number[] } {
-  try {
-    const raw = JSON.parse(localStorage.getItem(AUG_KEY) ?? 'null')
-    if (
-      typeof raw?.champ === 'string' &&
-      Date.now() - Number(raw.at) < 75 * 60 * 1000 &&
-      Array.isArray(raw.chosen)
-    )
-      return { champ: raw.champ, ids: raw.chosen.map(Number).filter((x: number) => x > 0) }
-  } catch {
-    // Facultatif.
-  }
-  return { champ: '', ids: [] }
-}
-function saveChosen(champ: string, chosen: number[]): void {
-  try {
-    if (champ) localStorage.setItem(AUG_KEY, JSON.stringify({ champ, chosen, at: Date.now() }))
-    else localStorage.removeItem(AUG_KEY)
-  } catch {
-    // Facultatif.
-  }
 }
 
 const INJECT_DELAY = 700
@@ -229,9 +172,6 @@ export function useTactique(): TactiqueState {
   const [draft, setDraft] = useState<DraftState>(EMPTY_DRAFT)
   const [live, setLive] = useState<LiveGameData | null>(null)
   const [queue, setQueue] = useState<GameQueue>(NO_QUEUE)
-  // ARAM Mayhem : augments proposés (saisis) et pris pendant la partie.
-  const [offered, setOffered] = useState<number[]>([])
-  const [chosen, setChosen] = useState<{ champ: string; ids: number[] }>(readChosen)
   const [riot, setRiot] = useState<{ key: number; pages: RecommendedRunePage[] }>({
     key: 0,
     pages: []
@@ -274,12 +214,6 @@ export function useTactique(): TactiqueState {
       if (RESET_PHASES.includes(p)) {
         appliedRunes.current = ''
         appliedItemSet.current = ''
-      }
-      // Nouvelle partie : plus d'augments proposés ni pris.
-      if (p === 'ChampSelect' || p === 'Lobby') {
-        setOffered([])
-        setChosen({ champ: '', ids: [] })
-        saveChosen('', [])
       }
       setPhase(p)
     }
@@ -324,38 +258,37 @@ export function useTactique(): TactiqueState {
   }, [lcuStatus, phase])
   const metaLevel = metaLevelFor(settings.metaLevel, tier)
 
-  // Mode de la partie : file lue dans le client, sinon mode et carte de l'API en jeu.
+  // Partie prise en charge (Faille aux règles des classées) : file lue dans le client, sinon mode
+  // et carte de l'API en jeu.
   const liveMode = live?.gameMode ?? ''
   const liveMap = live?.mapNumber ?? 0
-  const mode = useMemo(
+  const supported = useMemo(
     () =>
       queue.queueId || queue.gameMode
-        ? modeOf(queue.queueId, queue.gameMode, queue.mapId)
+        ? riftGame(queue.queueId, queue.gameMode, queue.mapId)
         : liveMode
-          ? modeOf(0, liveMode, liveMap)
-          : 'sr',
+          ? riftGame(0, liveMode, liveMap)
+          : true,
     [queue, liveMode, liveMap]
   )
-  // Poste joué : chaque poste (et chaque mode) a sa méta (builds, draft, repères).
+  // Poste joué : chaque poste a sa méta (builds, draft, repères).
   const liveMe = useMemo(() => (gd ? findMe(gd, live, null) : null), [gd, live])
   const role = detectRole({
     setting: settings.role,
     assigned: draft.position,
     live: liveMe?.position || null,
     hasSmite: draft.hasSmite,
-    last: readRole(),
-    mode
+    last: readRole()
   })
-  const modeInfo = isMode(role) ? MODES[role] : null
-  // Type de la partie (classée, normale, Swiftplay, ARAM…) : ses statistiques ne se mélangent pas
-  // aux autres. Null : partie personnalisée ou contre l'IA (conseils actifs, jamais comptée).
+  // Type de la partie (classée ou normale : comptées ensemble). Null : partie personnalisée ou
+  // contre l'IA (conseils actifs, jamais comptée), ou non prise en charge (ARAM, Swiftplay…).
   const queueInfo = useMemo(() => {
     const known = !!(queue.queueId || queue.gameMode)
     return {
       kind: (known ? queueKind(queue.queueId) : null) as QueueKind | null,
-      type: (known ? gameTypeOf(queue.queueId, mode) : null) as GameType | null
+      type: (known ? gameTypeOf(queue.queueId) : null) as GameType | null
     }
-  }, [queue, mode])
+  }, [queue])
   const gameType = queueInfo.type
   useEffect(() => saveRole(role), [role])
   const jungle = role === 'jungle'
@@ -367,36 +300,17 @@ export function useTactique(): TactiqueState {
   const goldUrl = metaLevel === 'gold' ? roleMetaUrl(settings.metaUrl, role, true) : null
   const gold = useRemoteMeta(goldUrl, jungle)
   const goldReady = !!gold?.catalog && (gold.info?.sampleGames ?? 0) >= GOLD_MIN_GAMES
-  // Augments du mode (données du jeu : noms, descriptions, ce qu'ils renforcent).
-  const augUrl = settings.metaUrl ? augmentsUrl(settings.metaUrl, role) : null
-  const augFile = useRemoteMeta(augUrl, false)
   const catalog = useMemo(() => {
     const base = master?.catalog ?? (jungle ? defaultCatalog() : roleBaseCatalog())
-    const merged = goldReady && gold ? mergeOverride(base, gold.data).catalog : base
-    // Mode privé (ARAM Mayhem) : méta ARAM, runes et augments du mode.
-    return forMode(merged, role, augFile?.data)
-  }, [master, gold, goldReady, jungle, role, augFile])
+    return goldReady && gold ? mergeOverride(base, gold.data).catalog : base
+  }, [master, gold, goldReady, jungle])
   // Méta vieille de plus de 2 jours : la collecte nocturne a sans doute échoué.
-  // (modes temporaires : la méta date de leur dernière présence, c'est normal.)
-  const temporary = !!modeInfo?.temporary
   const metaStaleDays = useMemo(() => {
     const age = metaAgeDays((goldReady ? gold : master)?.info?.generatedAt)
-    return age !== null && age > 2 && !temporary ? Math.floor(age) : null
-  }, [master, gold, goldReady, temporary])
+    return age !== null && age > 2 ? Math.floor(age) : null
+  }, [master, gold, goldReady])
   const catalogNote = useMemo(() => {
     if (!master) return null
-    if (isMode(role) && (master.error || !master.catalog || !master.info))
-      return tr(
-        `${roleLabel(role)} — méta de ce mode pas encore disponible (${master.error ?? '?'}) : builds génériques en attendant la prochaine collecte.`,
-        `${roleLabel(role)} — no meta for this mode yet (${master.error ?? '?'}): generic builds until the next collection.`
-      )
-    // Mode privé : Riot ne publie pas ses parties, la méta est celle du mode de la même carte.
-    const borrowed = catalog.borrowedFrom
-      ? tr(
-          `Riot ne publie pas les parties de ce mode : builds ${roleLabel(catalog.borrowedFrom)} (même carte, mêmes objets, sans les runes)${catalog.augmentInfo && !RIOT_COMPLIANT ? ', augments classés selon ton champion et tes parties' : ''}. `,
-          `Riot does not publish this mode's games: ${roleLabel(catalog.borrowedFrom)} builds (same map, same items, no runes)${catalog.augmentInfo && !RIOT_COMPLIANT ? ', augments ranked for your champion and your games' : ''}. `
-        )
-      : ''
     if (master.error || !master.catalog || !master.info)
       return tr(
         `URL de méta inaccessible (${master.error}) : base intégrée utilisée.`,
@@ -414,7 +328,7 @@ export function useTactique(): TactiqueState {
         )
       : ''
     const levelNote =
-      metaLevel !== 'gold' || isMode(role)
+      metaLevel !== 'gold'
         ? ''
         : goldReady && gold?.info
           ? tr(
@@ -439,7 +353,6 @@ export function useTactique(): TactiqueState {
       : ''
     return (
       `${roleLabel(role)} — ` +
-      borrowed +
       (lang === 'en'
         ? `Remote meta patch ${patch}: ${i.accepted} builds` +
           (i.sampleGames ? ` computed from ${fmtNumber(i.sampleGames)} games` : '') +
@@ -517,7 +430,7 @@ export function useTactique(): TactiqueState {
     if (!champKey || lcuStatus !== 'connected' || riot.key === champKey) return
     const timer = setTimeout(() => {
       void window.api
-        .getRecommendedRunes(champKey, draft.position || clientPosition(role), mapOf(role))
+        .getRecommendedRunes(champKey, draft.position || clientPosition(role), 11)
         .then((pages) => setRiot({ key: champKey, pages }))
         .catch(() => setRiot({ key: champKey, pages: [] }))
     }, 300)
@@ -557,8 +470,7 @@ export function useTactique(): TactiqueState {
   // Adversaire direct : en partie, l'adversaire au même poste (quand le jeu le donne) ; sinon celui
   // qui joue le plus souvent ce poste parmi les adversaires visibles.
   const enemyJungler = useMemo(() => {
-    // Modes sans voie : pas d'adversaire direct.
-    if (!threat || !gd || isMode(role)) return null
+    if (!threat || !gd) return null
     const myPos = liveMe?.position
     if (live && myPos && liveMe) {
       const foe = live.allPlayers.find((p) => p.team !== liveMe.team && p.position === myPos)
@@ -569,7 +481,7 @@ export function useTactique(): TactiqueState {
       catalog,
       threat.enemies.map((e) => e.champ)
     )
-  }, [catalog, threat, gd, live, liveMe, role])
+  }, [catalog, threat, gd, live, liveMe])
   // Famille de build (ex. crit ou létalité) : choisie selon la partie, puis suivie une fois commencée.
   const variant = useMemo(
     () =>
@@ -625,10 +537,8 @@ export function useTactique(): TactiqueState {
   )
   const currentGold = live?.activePlayer?.currentGold ?? 0
 
-  // Runes désactivées dans certains modes (ARAM Mayhem) : constaté sur les parties collectées.
-  const runesEnabled = !modeInfo || (catalog.features?.runes ?? modeInfo.runes)
   const runePage = useMemo(() => {
-    if (!gd || !champ || !threat || !runesEnabled) return null
+    if (!gd || !champ || !threat) return null
     const pages = riot.key === champ.key ? riot.pages : []
     // Chaque build porte son propre patch : un build d'un ancien patch laisse la place aux runes Riot.
     const buildPatch = build?.patch ?? META_PATCH
@@ -641,7 +551,7 @@ export function useTactique(): TactiqueState {
       settings.runeSource,
       threat
     )
-  }, [gd, champ, threat, riot, genericBuild, build, settings.runeSource, runesEnabled])
+  }, [gd, champ, threat, riot, genericBuild, build, settings.runeSource])
 
   const review = useReview(
     gd,
@@ -649,8 +559,7 @@ export function useTactique(): TactiqueState {
     role,
     { url: settings.metaUrl, level: metaLevel },
     settings.autoReview,
-    lang,
-    gameType
+    lang
   )
 
   // Résultats du joueur par champion (bilans), pour les conseils de pick.
@@ -659,44 +568,29 @@ export function useTactique(): TactiqueState {
     const m: PersonalRecord = new Map()
     for (const r of review.reports) {
       if (!r.champ || (r.role ?? 'jungle') !== role) continue
-      // Mêmes règles seulement (classées et normales ensemble ; pas Swiftplay).
-      if (!r.type || rulesFamily(r.type) !== review.family) continue
+      // (classées et normales ensemble : mêmes règles, mêmes statistiques.)
+      if (!r.type) continue
       const rec = m.get(r.champ.id) ?? { games: 0, wins: 0 }
       rec.games++
       if (r.win) rec.wins++
       m.set(r.champ.id, rec)
     }
     return m
-  }, [review.reports, review.family, role])
+  }, [review.reports, role])
 
-  // Modes tirés au hasard (ARAM…) : le champion est attribué d'emblée, mais le banc et les
-  // relances restent possibles jusqu'à la fin de la sélection.
-  const allRandom = !!modeInfo?.allRandom
   const advice = useMemo(
     () =>
-      gd && phase === 'ChampSelect' && (!draft.isLocked || allRandom)
+      gd && supported && phase === 'ChampSelect' && !draft.isLocked
         ? computeDraftAdvice(
             gd,
             catalog,
             draft,
             pool,
-            settings.personalLearning ? personalRecord : null,
-            role
+            settings.personalLearning ? personalRecord : null
           )
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lang : les textes calculés suivent la langue
-    [
-      gd,
-      phase,
-      draft,
-      catalog,
-      pool,
-      personalRecord,
-      settings.personalLearning,
-      lang,
-      role,
-      allRandom
-    ]
+    [gd, phase, draft, catalog, pool, personalRecord, settings.personalLearning, lang, supported]
   )
   // Journal de draft : ton champion au moment du verrouillage et son rang dans le classement de
   // l'app (comparé ensuite à tes résultats, onglet Bilan).
@@ -706,9 +600,8 @@ export function useTactique(): TactiqueState {
     if (advice) lastAdvice.current = advice
   }, [advice])
   useEffect(() => {
-    // (modes tirés au hasard : pas de choix à juger, le champion est attribué ; parties
-    // personnalisées et contre l'IA : jamais comptées.)
-    const locked = phase === 'ChampSelect' && draft.isLocked && !allRandom
+    // (parties personnalisées et contre l'IA : jamais comptées.)
+    const locked = phase === 'ChampSelect' && draft.isLocked
     if (locked && !wasLocked.current) {
       const a = lastAdvice.current
       const mine = a?.myPick
@@ -726,59 +619,13 @@ export function useTactique(): TactiqueState {
     }
     wasLocked.current = locked
     if (phase !== 'ChampSelect') lastAdvice.current = null
-  }, [phase, draft.isLocked, draft.localChampId, allRandom, gameType, queue.queueId])
+  }, [phase, draft.isLocked, draft.localChampId, gameType, queue.queueId])
   const learned = useMemo(
     () =>
       settings.personalLearning && review.learning.games > 0
         ? review.learning.bonusFor(champ?.id ?? null)
         : undefined,
     [settings.personalLearning, review.learning, champ]
-  )
-
-  // ARAM Mayhem : augments pris avec ce champion pendant la partie en cours.
-  const champName = champ?.id ?? ''
-  const chosenIds = useMemo(
-    () => (chosen.champ === champName ? chosen.ids : NO_IDS),
-    [chosen, champName]
-  )
-  const updateChosen = (ids: number[]): void => {
-    setChosen({ champ: champName, ids })
-    if (champName) saveChosen(champName, ids)
-  }
-  // Classement des augments : ce qu'ils renforcent comparé au build et au profil du champion, et
-  // tes parties dans ce mode (apprentissage personnel).
-  const modeData = review.modeData
-  const augCtx = useMemo(
-    () =>
-      modeInfo?.augments && catalog.augmentInfo
-        ? augmentContext(
-            gd,
-            champ,
-            genericBuild ? null : baseBuild,
-            catalog.profiles,
-            settings.personalLearning ? modeData : null
-          )
-        : undefined,
-    [modeInfo, catalog, gd, champ, genericBuild, baseBuild, settings.personalLearning, modeData]
-  )
-  const ranked = useMemo(
-    () => rankOffered(catalog, genericBuild ? null : baseBuild, offered, chosenIds, augCtx),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- lang : les textes calculés suivent la langue
-    [catalog, baseBuild, genericBuild, offered, chosenIds, augCtx, lang]
-  )
-  const augAdvice = useMemo(
-    () =>
-      modeInfo?.augments
-        ? augmentAdvice(catalog, genericBuild ? null : baseBuild, 5, augCtx)
-        : null,
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- lang : les textes calculés suivent la langue
-    [modeInfo, catalog, baseBuild, genericBuild, augCtx, lang]
-  )
-  // Objets : bonus appris de tes parties, et ceux qui vont avec tes augments.
-  const personal = useMemo(
-    () => augmentItemBonus(catalog, chosenIds, learned, gd),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- lang : les textes calculés suivent la langue
-    [catalog, chosenIds, learned, gd, lang]
   )
 
   const plan = useMemo(
@@ -790,7 +637,7 @@ export function useTactique(): TactiqueState {
             threat,
             me,
             currentGold,
-            personal,
+            learned,
             catalog.itemCounters,
             tw(catalog.tuning, 'counter'),
             catalog.nextModel
@@ -803,7 +650,7 @@ export function useTactique(): TactiqueState {
       threat,
       me,
       currentGold,
-      personal,
+      learned,
       catalog.itemCounters,
       catalog.tuning,
       catalog.nextModel,
@@ -823,12 +670,9 @@ export function useTactique(): TactiqueState {
 
   // Rappels selon la partie : édition personnelle seulement.
   const nudges = useMemo(
-    () =>
-      RIOT_COMPLIANT
-        ? []
-        : liveNudges(review.learning, live, me, plan, bench, role, gameType === 'swift'),
+    () => (RIOT_COMPLIANT ? [] : liveNudges(review.learning, live, me, plan, bench, role)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lang : les textes calculés suivent la langue
-    [review.learning, live, me, plan, bench, role, gameType, lang]
+    [review.learning, live, me, plan, bench, role, lang]
   )
 
   // Injection des runes pendant la sélection (avec délai pour ne pas spammer au survol).
@@ -837,7 +681,13 @@ export function useTactique(): TactiqueState {
     : ''
   const runePayload = runePage?.payload
   useEffect(() => {
-    if (!settings.autoRunes || phase !== 'ChampSelect' || !runePayload || lcuStatus !== 'connected')
+    if (
+      !settings.autoRunes ||
+      !supported ||
+      phase !== 'ChampSelect' ||
+      !runePayload ||
+      lcuStatus !== 'connected'
+    )
       return
     if (appliedRunes.current === runeKey) return
     const timer = setTimeout(() => {
@@ -855,16 +705,23 @@ export function useTactique(): TactiqueState {
     return () => clearTimeout(timer)
     // runePayload change à chaque calcul ; runeKey suffit à détecter un vrai changement.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runeKey, phase, settings.autoRunes, lcuStatus])
+  }, [runeKey, phase, settings.autoRunes, lcuStatus, supported])
 
   // Set d'items pour la boutique en jeu, une fois le champion verrouillé.
   const itemSetKey =
     plan && champ ? `${champ.key}:${plan.steps.map((s) => s.item.id).join(',')}` : ''
   useEffect(() => {
-    if (!settings.autoItemSet || phase !== 'ChampSelect' || !draft.isLocked || !plan || !champ)
+    if (
+      !settings.autoItemSet ||
+      !supported ||
+      phase !== 'ChampSelect' ||
+      !draft.isLocked ||
+      !plan ||
+      !champ
+    )
       return
     if (lcuStatus !== 'connected' || appliedItemSet.current === itemSetKey) return
-    const payload = toItemSet(champ.key, champ.label, plan, mapOf(role))
+    const payload = toItemSet(champ.key, champ.label, plan, 11)
     const timer = setTimeout(() => {
       setItemSetState({ key: itemSetKey, sync: { state: 'pending' } })
       void window.api.applyItemSet(payload).then((res) => {
@@ -879,7 +736,7 @@ export function useTactique(): TactiqueState {
     }, ITEMSET_DELAY)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itemSetKey, phase, draft.isLocked, settings.autoItemSet, lcuStatus])
+  }, [itemSetKey, phase, draft.isLocked, settings.autoItemSet, lcuStatus, supported])
 
   const runeSync: SyncState = !settings.autoRunes
     ? { state: 'disabled' }
@@ -928,24 +785,12 @@ export function useTactique(): TactiqueState {
     runeSync,
     itemSetSync,
     role,
-    mode,
+    supported,
     queueKind: queueInfo.kind,
     gameType,
     advice,
     review,
     nudges,
-    purchase,
-    augments: {
-      offered,
-      chosen: chosenIds,
-      ranked,
-      advice: augAdvice,
-      setOffered: (ids) => setOffered(ids.slice(0, 3)),
-      choose: (id) => {
-        if (!chosenIds.includes(id)) updateChosen([...chosenIds, id].slice(-6))
-        setOffered([])
-      },
-      remove: (id) => updateChosen(chosenIds.filter((x) => x !== id))
-    }
+    purchase
   }
 }

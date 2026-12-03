@@ -4,8 +4,7 @@ import type { PersonalItemBonus, ItemPlan } from './items'
 import { norm } from './normalize'
 import { CONTROL_WARD_ID, DEFAULT_BENCH, tipFor, type Category, type GameReport } from './postgame'
 import { fmtNumber, fmtPct, gold as goldText, tr } from '../../../shared/i18n'
-import { isMode, type Role } from './role'
-import { MODES } from '../../../shared/modes'
+import type { Role } from './role'
 
 // Apprentissage à partir des bilans : l'application s'améliore à chaque partie jouée.
 //
@@ -197,7 +196,7 @@ export function computeLearning(reports: GameReport[]): Learning {
       .map(([id, n]) => ({
         id,
         label: LABELS[id] ? tr(...LABELS[id]) : id,
-        tip: tone === 'bad' ? tipFor(id, bench, recent[0].role, recent[0].type) : undefined,
+        tip: tone === 'bad' ? tipFor(id, bench, recent[0].role) : undefined,
         count: n,
         of: recent.length
       }))
@@ -214,7 +213,6 @@ export function computeLearning(reports: GameReport[]): Learning {
   const trends: Trend[] = []
   const lastRole = reports[0].role
   const sameRole = reports.filter((r) => r.role === lastRole)
-  const laneless = isMode(lastRole)
   if (sameRole.length >= 6) {
     const a = sameRole.slice(0, 5)
     const b = sameRole.slice(5, 10)
@@ -237,7 +235,7 @@ export function computeLearning(reports: GameReport[]): Learning {
       true,
       (x) => String(Math.round(x))
     )
-    if (!laneless && lastRole !== 'support')
+    if (lastRole !== 'support')
       add(
         'cs10',
         tr('Farm à 10 min', 'Farm at 10 min'),
@@ -245,22 +243,6 @@ export function computeLearning(reports: GameReport[]): Learning {
         true,
         (x) => `${Math.round(x)} cs`
       )
-    if (laneless) {
-      add(
-        'dmg',
-        tr('Dégâts / min', 'Damage / min'),
-        (r) => r.stats.dmgPerMin,
-        true,
-        (x) => fmtNumber(Math.round(x))
-      )
-      add(
-        'goldMin',
-        tr('Or / min', 'Gold / min'),
-        (r) => r.stats.goldPerMin,
-        true,
-        (x) => fmtNumber(Math.round(x))
-      )
-    }
     add(
       'kp',
       tr('Participation', 'Kill participation'),
@@ -282,8 +264,7 @@ export function computeLearning(reports: GameReport[]): Learning {
       false,
       (x) => `${fr1(x)} min`
     )
-    if (!laneless)
-      add('vision', tr('Vision / min', 'Vision / min'), (r) => r.stats.visionPerMin, true, fr1)
+    add('vision', tr('Vision / min', 'Vision / min'), (r) => r.stats.visionPerMin, true, fr1)
   }
 
   return {
@@ -317,9 +298,7 @@ export function liveNudges(
   me: LivePlayer | null,
   plan: ItemPlan | null,
   bench: Benchmark,
-  role: Role = 'jungle',
-  /** Swiftplay : rythme accéléré, les repères de farm et de début de partie ne s'appliquent pas. */
-  swift = false
+  role: Role = 'jungle'
 ): Nudge[] {
   if (!live || !me) return []
   const out: Nudge[] = []
@@ -327,10 +306,8 @@ export function liveNudges(
   const t = live.gameTime
   const gold = live.activePlayer?.currentGold ?? 0
 
-  // Modes sans voie : pas de retour à la base (ARAM), pas de farm de voie ni de vision.
-  const mode = isMode(role) ? MODES[role] : null
   const goldWeak = weak.has('unspent-gold') || weak.has('deaths-gold')
-  if (((goldWeak && gold >= 1300) || gold >= 2200) && (!mode || mode.recall)) {
+  if ((goldWeak && gold >= 1300) || gold >= 2200) {
     const target = plan?.next?.affordable ? plan.next.item.label : null
     out.push({
       id: 'gold',
@@ -342,7 +319,6 @@ export function liveNudges(
     })
   }
   if (
-    (!mode || mode.wards) &&
     (weak.has('no-control-ward') || weak.has('vision-low')) &&
     t >= 6 * 60 &&
     !me.items.some((i) => i.itemID === CONTROL_WARD_ID)
@@ -356,13 +332,7 @@ export function liveNudges(
       tone: 'blue'
     })
   }
-  if (
-    !mode &&
-    !swift &&
-    (weak.has('cs-low') || weak.has('gold-behind')) &&
-    t >= 5 * 60 &&
-    t <= 20 * 60
-  ) {
+  if ((weak.has('cs-low') || weak.has('gold-behind')) && t >= 5 * 60 && t <= 20 * 60) {
     const perMin = me.scores.creepScore / (t / 60)
     const target = bench.cs10 / 10
     if (perMin < target * 0.88)
@@ -379,7 +349,7 @@ export function liveNudges(
         tone: 'orange'
       })
   }
-  if (!mode && !swift && weak.has('early-deaths') && t < 14 * 60) {
+  if (weak.has('early-deaths') && t < 14 * 60) {
     out.push({
       id: 'early',
       text: tr(

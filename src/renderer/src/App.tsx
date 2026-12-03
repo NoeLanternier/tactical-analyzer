@@ -240,11 +240,11 @@ export default function App(): ReactElement {
               )}
             </p>
           )}
-          {t.mode === null && (
+          {!t.supported && (
             <p className="mb-2 rounded bg-orange-500/10 px-2 py-1 text-[10px] leading-snug text-orange-200">
               {tr(
-                'Mode de jeu non pris en charge (Arène…) : les conseils affichés sont ceux de la Faille, à titre indicatif.',
-                'Game mode not supported (Arena…): the advice shown is for Summoner’s Rift, for reference only.'
+                'Partie non prise en charge (ARAM, Swiftplay, mode temporaire, Arène…) : l’app ne sert que la Faille en classée et en normale. Pas de conseils, et la partie ne compte nulle part.',
+                'Game not supported (ARAM, Swiftplay, rotating mode, Arena…): the app only covers ranked and normal Summoner’s Rift games. No advice, and the game counts nowhere.'
               )}
             </p>
           )}
@@ -259,8 +259,8 @@ export default function App(): ReactElement {
               )}
             </div>
           )}
-          {t.gd && tab === 'build' && <BuildTab t={t} />}
-          {t.gd && tab === 'analyse' && <AnalysisTab t={t} />}
+          {t.gd && t.supported && tab === 'build' && <BuildTab t={t} />}
+          {t.gd && t.supported && tab === 'analyse' && <AnalysisTab t={t} />}
           {t.gd && tab === 'review' && <ReviewTab t={t} />}
           {tab === 'settings' && <SettingsTab t={t} />}
         </main>

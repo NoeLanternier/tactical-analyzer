@@ -180,17 +180,7 @@ function dataScore(
 }
 
 /** Ajustement personnel d'un objet, appris de vos propres parties (voir engine/learning.ts). */
-export type PersonalItemBonus = (itemName: string) => {
-  bonus: number
-  reason?: string
-  /**
-   * Part du bonus tirée d'une simple affinité de caractéristiques avec un augment (l'objet renforce
-   * la même chose que lui) : règle non mesurée, qui départage des objets proches sans décider seule.
-   */
-  fit?: number
-  /** Raison hors affinité (tes parties, achats mesurés avec l'augment, objet amélioré). */
-  measuredReason?: string
-} | null
+export type PersonalItemBonus = (itemName: string) => { bonus: number; reason?: string } | null
 
 /** Parts du score d'un objet qui ne dépendent pas des données de la méta. */
 interface ScoreParts {
@@ -206,9 +196,6 @@ interface ScoreParts {
   counterReason?: string
   personal: number
   personalReason?: string
-  /** Part de `personal` due à une affinité d'augment non mesurée, et raison sans elle. */
-  personalFit: number
-  personalMeasuredReason?: string
   defensive: boolean
 }
 
@@ -267,23 +254,16 @@ function scoreParts(
     counterReason,
     personal: mine?.bonus ?? 0,
     personalReason: mine?.reason,
-    personalFit: mine?.fit ?? 0,
-    personalMeasuredReason: mine?.fit ? mine.measuredReason : mine?.reason,
     defensive: rule?.role === 'defense' || rule?.role === 'utility'
   }
 }
 
-/**
- * Raison finale : règle, puis donnée de la méta, puis adversaire précis, puis vos parties ; une
- * simple affinité avec un augment seulement faute d'autre raison (`withFit` faux : jamais).
- */
-function reasonOf(p: ScoreParts, learned?: string, withFit = true): string | undefined {
+/** Raison finale : règle, puis donnée de la méta, puis adversaire précis, puis vos parties. */
+function reasonOf(p: ScoreParts, learned?: string): string | undefined {
   let reason = p.ruleReason
   if (learned && !(reason && reason.startsWith('vs '))) reason = learned
   if (p.counterReason) reason = p.counterReason
-  const own = p.personalMeasuredReason
-  if (own && !(reason && reason.startsWith('vs '))) reason = own
-  if (!reason && withFit && p.personalFit > 0) reason = p.personalReason
+  if (p.personalReason && !(reason && reason.startsWith('vs '))) reason = p.personalReason
   return reason
 }
 
@@ -654,13 +634,10 @@ export function buildItemPlan(
   }
   const keyOf = (it: ItemInfo): string => nextKey.get(norm(it.name)) ?? it.name
   // `free` : objet possédé qu'on envisage de revendre (fin de build) : il redevient candidat.
-  // `measuredOnly` : sans l'affinité non mesurée avec les augments (remplacement d'un objet du
-  // cœur, qui demande un gain net : une règle écrite à la main ne doit pas le décider seule).
   const rankNext = (
     taken: ItemInfo[],
     extra: ItemInfo[] = [],
-    free: ItemInfo | null = null,
-    measuredOnly = false
+    free: ItemInfo | null = null
   ): Scored[] => {
     const owned = free ? ownedLegendaries.filter((o) => o.id !== free.id) : ownedLegendaries
     const offPlan = owned.filter((o) => !taken.some((t) => t.id === o.id))
@@ -696,19 +673,12 @@ export function buildItemPlan(
         // Adversaires précis : écart mesuré × coefficient du réglage, en victoires comme le reste
         // (le facteur 6 d'avant, écrit à la main, les comptait quatre fois moins).
         const counter = Math.max(-COUNTER_CAP, Math.min(COUNTER_CAP, NEXT_SCALE * p.counterLift))
-        const score =
-          part +
-          defense.bonus +
-          counter +
-          p.personal -
-          (measuredOnly ? p.personalFit : 0) +
-          (startedComp ? 0.5 : 0)
+        const score = part + defense.bonus + counter + p.personal + (startedComp ? 0.5 : 0)
         const reason = startedComp
           ? `${tr('termine', 'completes')} ${startedComp.label}`
           : reasonOf(
               { ...p, ruleReason: defense.reason },
-              e ? nextReason(gd, e, nextModel) : undefined,
-              !measuredOnly
+              e ? nextReason(gd, e, nextModel) : undefined
             )
         return { item: c, score, reason, defensive: p.defensive }
       })
@@ -732,7 +702,7 @@ export function buildItemPlan(
     !coreSteps.slice(2).some((s) => ownsId(s.item.id))
   ) {
     const second = coreSteps[1].item
-    const ranked = rankNext(core.slice(0, 1), [second, ...core.slice(2)], null, true)
+    const ranked = rankNext(core.slice(0, 1), [second, ...core.slice(2)])
     const best = ranked[0]
     const secondScore = ranked.find((s) => s.item.id === second.id)?.score ?? -Infinity
     if (best && best.item.id !== second.id && best.score - secondScore >= NEXT_SECOND) {
@@ -755,9 +725,7 @@ export function buildItemPlan(
     const third = coreSteps[2].item
     const ranked = rankNext(
       coreSteps.slice(0, 2).map((s) => s.item),
-      [third],
-      null,
-      true
+      [third]
     )
     const best = ranked[0]
     const thirdScore = ranked.find((s) => s.item.id === third.id)?.score ?? -Infinity
@@ -1237,7 +1205,7 @@ export function toItemSet(
   championId: number,
   champName: string,
   plan: ItemPlan,
-  /** Carte du set (11 Faille, 12 Abîme hurlant ; 0 : toutes). */
+  /** Carte du set (11 : Faille de l'invocateur). */
   map = 11
 ): ItemSetPayload {
   const block = (type: string, items: ItemInfo[]): ItemSetPayload['blocks'][number] => ({

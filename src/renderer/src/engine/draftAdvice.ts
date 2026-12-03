@@ -7,8 +7,6 @@ import type { SituationContext } from '../data/junglers'
 import { fmtNumber, fmtPct, tr } from '../../../shared/i18n'
 import { tw } from './tuning'
 import { DEFAULT_PRIORS, clamp, logit, shrunk as bayes, sigmoid } from './stats'
-import { isMode, type Role } from './role'
-import { MODES, type ModeKey } from '../../../shared/modes'
 
 // Conseils de pick et de ban pour le poste joué, à partir des statistiques du patch :
 // - taux de victoire de chaque champion à ce poste ;
@@ -57,9 +55,6 @@ export interface PickAdvice {
   pickRate: number
   /** Rang dans le classement complet (1 = meilleur). */
   rank: number
-  /** Modes tirés au hasard : champion sur le banc (à prendre), ou ton champion actuel. */
-  bench?: boolean
-  current?: boolean
 }
 
 export interface BanAdvice {
@@ -88,13 +83,6 @@ export interface DraftAdvice {
   enemyJungler: ChampInfo | null
   /** Nombre d'alliés (sur 4) et d'adversaires (sur 5) déjà choisis. */
   known: { allies: number; enemies: number }
-  /** Mode de la partie (null : Faille de l'invocateur). */
-  mode: ModeKey | null
-  /**
-   * Modes tirés au hasard : ce que vaut une relance en moyenne (champion tiré parmi les tiens), et
-   * le gain par rapport à ton champion actuel (null : pas de relance possible).
-   */
-  reroll: { winRate: number; gain: number } | null
 }
 
 /** Résultats du joueur par champion (bilans d'après-partie). */
@@ -196,13 +184,9 @@ export function computeDraftAdvice(
   catalog: Catalog,
   draft: DraftState,
   pool: ChampionPool | null,
-  personal: PersonalRecord | null = null,
-  /** Poste ou mode joué (modes : pas de voie, et champions tirés au hasard en ARAM). */
-  role: Role | null = null
+  personal: PersonalRecord | null = null
 ): DraftAdvice {
   const stats = catalog.junglerStats ?? {}
-  const mode = isMode(role) ? role : null
-  const allRandom = !!mode && MODES[mode].allRandom
   const taken = new Set([...draft.allyIds, ...draft.enemyIds, ...draft.bannedIds])
   const owned = new Set(pool?.owned ?? [])
   const masteryOf = new Map((pool?.mastery ?? []).map((m) => [m.championId, m.points]))
@@ -220,8 +204,7 @@ export function computeDraftAdvice(
     ids.map((k) => gd.champions.get(k)).filter((c): c is ChampInfo => !!c)
   const enemies = toChamps(draft.enemyIds)
   const allies = toChamps(draft.allyIds)
-  // Modes : pas d'adversaire direct (pas de voie).
-  const enemyJungler = mode ? null : findEnemyJungler(catalog, enemies)
+  const enemyJungler = findEnemyJungler(catalog, enemies)
   const otherEnemies = enemies.filter((c) => c !== enemyJungler)
 
   // Équilibre de dégâts et ligne de front de l'équipe alliée.
@@ -239,7 +222,7 @@ export function computeDraftAdvice(
 
   // Junglers adverses encore possibles (ni choisis ni bannis), avec leur fréquence.
   const openEnemyJunglers =
-    mode || enemyJungler || enemies.length >= 5
+    enemyJungler || enemies.length >= 5
       ? []
       : junglers.filter((c) => !taken.has(c.key) && (stats[c.id]?.games ?? 0) >= 150)
 
@@ -268,12 +251,10 @@ export function computeDraftAdvice(
     return value
   }
 
-  // Pool du joueur : ses junglers les plus maîtrisés. Modes tirés au hasard : seulement ton
-  // champion et ceux du banc (on peut les prendre sans les posséder).
-  const options = new Set(allRandom ? [draft.localChampId, ...draft.benchIds] : [])
-  const playable = allRandom
-    ? [...options].map((k) => gd.champions.get(k)).filter((c): c is ChampInfo => !!c)
-    : junglers.filter((c) => (owned.size === 0 || owned.has(c.key)) && !taken.has(c.key))
+  // Pool du joueur : ses junglers les plus maîtrisés.
+  const playable = junglers.filter(
+    (c) => (owned.size === 0 || owned.has(c.key)) && !taken.has(c.key)
+  )
   const byMastery = junglers
     .filter((c) => (masteryOf.get(c.key) ?? 0) > 0)
     .sort((a, b) => (masteryOf.get(b.key) ?? 0) - (masteryOf.get(a.key) ?? 0))
@@ -601,36 +582,14 @@ export function computeDraftAdvice(
   // champions s'ils dépassent ton meilleur choix (jusqu'à 3).
   // (comparés sur le score, qui tient compte de ta maîtrise : un champion que tu ne joues pas doit
   // être nettement meilleur pour être proposé.)
-  if (allRandom)
-    for (const x of ranking) {
-      x.current = x.champ.key === draft.localChampId
-      x.bench = !x.current
-    }
   const fromPool = ranking.filter((x) => x.inPool).slice(0, 5)
   const bestMine = fromPool[0]?.score ?? 0
   const outside = ranking
     .filter((x) => !x.inPool && x.games >= 150 && x.score - bestMine >= 0.005)
     .slice(0, 3)
-  const picks = allRandom
-    ? ranking
-    : fromPool.length
-      ? [...fromPool, ...outside].sort((a, b) => b.score - a.score)
-      : ranking.slice(0, 8)
-
-  // Relance : un champion tiré parmi les tiens (possédés), en moyenne. Le champion actuel part
-  // alors sur le banc (un allié peut le prendre).
-  let reroll: DraftAdvice['reroll'] = null
-  if (allRandom && draft.rerolls > 0) {
-    const current = ranking.find((x) => x.current)
-    const drawable = junglers.filter(
-      (c) => (owned.size === 0 || owned.has(c.key)) && !taken.has(c.key) && !options.has(c.key)
-    )
-    if (current && drawable.length >= 10) {
-      const scores = drawable.map((c) => scorePick(c).score)
-      const mean = scores.reduce((t, x) => t + x, 0) / scores.length
-      reroll = { winRate: mean, gain: mean - current.score }
-    }
-  }
+  const picks = fromPool.length
+    ? [...fromPool, ...outside].sort((a, b) => b.score - a.score)
+    : ranking.slice(0, 8)
 
   // Bans. Bannir un champion le retire aux deux équipes : le ban ne rapporte que si l'adversaire
   // l'aurait pris et pas ton équipe. D'où :
@@ -748,8 +707,6 @@ export function computeDraftAdvice(
     })
     .filter((b) => b.score > 0)
     .sort((a, b) => b.score - a.score)
-  // Modes tirés au hasard : pas de bannissement.
-  if (allRandom) banRanking.length = 0
   const bans = banRanking.slice(0, 5)
 
   return {
@@ -759,9 +716,7 @@ export function computeDraftAdvice(
     banRanking,
     myPick: myPick ? (ranking.find((x) => x.champ.key === myPick.key) ?? null) : null,
     enemyJungler,
-    known: { allies: Math.min(4, allies.length), enemies: Math.min(5, enemies.length) },
-    mode,
-    reroll
+    known: { allies: Math.min(4, allies.length), enemies: Math.min(5, enemies.length) }
   }
 }
 

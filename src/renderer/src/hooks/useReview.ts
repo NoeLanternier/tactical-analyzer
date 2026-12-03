@@ -1,26 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GamePhase, RawPostGame } from '../../../shared/types'
-import type { Catalog } from '../engine/catalog'
+import { withNormalNote, type Catalog } from '../engine/catalog'
 import { champFromLive, type GameData } from '../engine/gameData'
 import { tr, type Lang } from '../../../shared/i18n'
-import { isLane, isMode, type Lane, type Role } from '../engine/role'
-import {
-  MODES,
-  gameTypeOf,
-  modeOf,
-  rulesFamily,
-  type GameType,
-  type ModeKey
-} from '../../../shared/modes'
-import {
-  modeData as computeModeData,
-  swiftBench,
-  withModeBench,
-  withNormalNote,
-  withSwiftBench,
-  type LobbyBench,
-  type ModeData
-} from '../engine/modeData'
+import { isLane, type Role } from '../engine/role'
+import { gameTypeOf } from '../../../shared/queues'
 import { useRoleCatalogs } from './useRemoteMeta'
 import { computeLearning, type Learning } from '../engine/learning'
 import {
@@ -41,19 +25,8 @@ export type ReviewStatus =
 
 export interface ReviewState {
   reports: GameReport[]
+  /** Apprentissage : toutes tes parties analysées, classées et normales ensemble. */
   learning: Learning
-  /**
-   * Mode privé joué (ARAM Mayhem…) : tes parties de ce mode (les dix joueurs de chacune), pour les
-   * repères et les augments. Null hors de ces modes.
-   */
-  modeData: ModeData | null
-  /**
-   * Famille de règles des parties qui servent à l'apprentissage des conseils (classées et normales
-   * ensemble, Swiftplay et chaque mode à part) : celle de la partie en cours, sinon de la dernière.
-   */
-  family: string
-  /** Type de la partie en cours ou de la dernière partie au poste joué (filtre par défaut du bilan). */
-  currentType: GameType | null
   status: ReviewStatus
   /** Bilan de la partie qui vient de se terminer, pas encore consulté. */
   fresh: number | null
@@ -84,12 +57,12 @@ function isFacts(x: any): x is GameFacts {
 }
 
 /**
- * Partie comptée dans les bilans : pas les parties personnalisées ni contre l'IA (enregistrées par
- * d'anciennes versions de l'app), ni les files inconnues.
+ * Partie comptée dans les bilans : classée ou normale sur la Faille, à un poste. Pas les parties
+ * personnalisées ni contre l'IA, ni l'ARAM, Swiftplay et les modes (enregistrés par d'anciennes
+ * versions de l'app : ils restent sur le disque, sans compter nulle part).
  */
 function countable(f: GameFacts): boolean {
-  const mode = isMode(f.role) ? f.role : modeOf(f.queueId)
-  return gameTypeOf(f.queueId, mode) !== null
+  return gameTypeOf(f.queueId) !== null && (f.role == null || isLane(f.role))
 }
 
 /**
@@ -102,9 +75,7 @@ export function useReview(
   role: Role,
   meta: { url: string; level: 'master' | 'gold' },
   autoReview: boolean,
-  lang: Lang,
-  /** Type de la partie en cours (file du client), null si inconnu. */
-  gameType: GameType | null = null
+  lang: Lang
 ): ReviewState {
   const [facts, setFacts] = useState<GameFacts[]>([])
   const [status, setStatus] = useState<ReviewStatus>({ state: 'idle' })
@@ -235,11 +206,9 @@ export function useReview(
       void (async () => {
         try {
           const recent = (await window.api.getRecentGames(count)).filter(
-            // Faille et modes pris en charge (ARAM, ARAM Mayhem…) ; pas l'Arène ni TFT, ni les
-            // parties personnalisées ou contre l'IA.
+            // Classées et normales de la Faille seulement.
             (g) =>
-              !known.has(g.gameId) &&
-              gameTypeOf(g.queueId, modeOf(g.queueId, null, g.mapId)) !== null
+              !known.has(g.gameId) && gameTypeOf(g.queueId) !== null && (!g.mapId || g.mapId === 11)
           )
           let added = 0
           for (let i = 0; i < recent.length; i++) {
@@ -276,38 +245,16 @@ export function useReview(
   )
   const others = useRoleCatalogs(otherRoles, meta.url, meta.level)
 
-  // Modes privés (parties non publiées par Riot) : repères et augments tirés de tes parties.
-  const privateData = useMemo(() => {
-    const m = new Map<ModeKey, ModeData>()
-    for (const f of facts) {
-      const r = f.role
-      if (isMode(r) && MODES[r].privateData && !m.has(r)) m.set(r, computeModeData(facts, r))
-    }
-    return m
-  }, [facts])
-
   // Analyse de toutes les parties enregistrées avec le moteur actuel.
   const reports = useMemo(() => {
     if (!gd) return []
     const out: GameReport[] = []
-    // Swiftplay : repères de chaque poste tirés des autres joueurs de tes parties Swiftplay.
-    const swift = new Map<Lane, LobbyBench | null>()
-    const swiftFor = (lane: Lane): LobbyBench | null => {
-      if (!swift.has(lane)) swift.set(lane, swiftBench(facts, lane, gd))
-      return swift.get(lane) ?? null
-    }
     for (const f of facts.slice(0, MAX_ANALYZED)) {
       const r = f.role ?? 'jungle'
       const base = r === role ? catalog : others.get(r)
       // Méta de ce poste pas encore chargée : la partie sera analysée dès qu'elle arrive.
       if (!base) continue
-      const cat = isMode(r)
-        ? withModeBench(base, privateData.get(r) ?? null)
-        : isLane(r) && gameTypeOf(f.queueId, 'sr') === 'swift'
-          ? withSwiftBench(base, swiftFor(r), r)
-          : gameTypeOf(f.queueId, 'sr') === 'normal'
-            ? withNormalNote(base)
-            : base
+      const cat = gameTypeOf(f.queueId) === 'normal' ? withNormalNote(base) : base
       try {
         out.push(analyzeGame(gd, cat, f))
       } catch {
@@ -316,37 +263,15 @@ export function useReview(
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lang : les textes calculés suivent la langue
-  }, [gd, catalog, role, others, facts, privateData, lang])
+  }, [gd, catalog, role, others, facts, lang])
 
-  // Type de la partie en cours, sinon de ta dernière partie au poste (ou dans le mode) joué.
-  const currentType = useMemo<GameType | null>(() => {
-    if (gameType) return gameType
-    if (isMode(role)) return role
-    return reports.find((r) => isLane(r.role) && r.type)?.type ?? null
-  }, [gameType, role, reports])
-  // Apprentissage : parties jouées avec les mêmes règles (classées et normales de la Faille, tous
-  // postes ; Swiftplay à part ; chaque mode à part : un objet ou une erreur en ARAM ne dit rien de
-  // la Faille, et inversement).
-  const family = rulesFamily(currentType ?? (isMode(role) ? role : 'ranked'))
-  const learning = useMemo(
-    () => computeLearning(reports.filter((r) => r.type && rulesFamily(r.type) === family)),
-    [reports, family]
-  )
-
-  const modeData = useMemo(
-    () =>
-      isMode(role) && MODES[role].privateData
-        ? (privateData.get(role) ?? computeModeData([], role))
-        : null,
-    [privateData, role]
-  )
+  // Apprentissage : toutes tes parties analysées, classées et normales ensemble (mêmes règles :
+  // un objet qui te réussit ou une erreur répétée vaut pour les deux).
+  const learning = useMemo(() => computeLearning(reports.filter((r) => r.type)), [reports])
 
   return {
     reports,
     learning,
-    modeData,
-    family,
-    currentType,
     status,
     fresh,
     markSeen: () => setFresh(null),

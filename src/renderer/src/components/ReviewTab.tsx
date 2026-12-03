@@ -14,13 +14,12 @@ import { champIcon } from '../engine/gameData'
 import { categoryLabel, tipFor, type Category, type GameReport } from '../engine/postgame'
 import { fmtNumber, fmtPct, getLang, tr } from '../../../shared/i18n'
 import { computeLearning, type Learning } from '../engine/learning'
-import { gameTypeName, type GameType } from '../../../shared/modes'
+import { gameTypeName, type GameType } from '../../../shared/queues'
 import { Card, Chip, ItemIcon, Meter } from './ui'
 import { NextProof } from './NextProof'
 import type { NextBacktest } from '../engine/catalog'
 import type { NextModel } from '../engine/nextItems'
-import { isMode, roleLabel } from '../engine/role'
-import { augmentName } from '../engine/augments'
+import { roleLabel } from '../engine/role'
 import {
   BUILD_FOLLOWED,
   BUILD_IGNORED,
@@ -67,8 +66,8 @@ function Toolbar({ t }: { t: TactiqueState }): ReactElement {
           disabled={busy || !connected}
           onClick={() => t.review.importRecent(20)}
           title={tr(
-            'Analyse vos 20 dernières parties de l’historique (Faille tous postes, ARAM, ARAM Mayhem et modes temporaires)',
-            'Analyzes your last 20 games from the history (Summoner’s Rift all roles, ARAM, ARAM: Mayhem and rotating modes)'
+            'Analyse vos 20 dernières parties de l’historique (classées et normales de la Faille, tous postes)',
+            'Analyzes your last 20 games from the history (ranked and normal Summoner’s Rift games, all roles)'
           )}
         >
           <History size={12} /> {tr('Importer 20 parties', 'Import 20 games')}
@@ -157,26 +156,11 @@ function ReportView({ r, version }: { r: GameReport; version: string }): ReactEl
             <div className="text-[9px] text-slate-500">{r.overall}/100</div>
           </div>
         </div>
-        {r.augments.some((a) => a.info) && (
-          <div className="mt-2 flex flex-wrap items-center gap-1">
-            <span className="text-[9px] uppercase tracking-wider text-slate-500">Augments</span>
-            {r.augments.map((a) =>
-              a.info ? (
-                <Chip key={a.id} tone={a.lift !== null && a.lift < -0.005 ? 'red' : 'blue'}>
-                  {augmentName(a.info)}
-                  {a.lift !== null
-                    ? ` ${a.lift >= 0 ? '+' : '−'}${fmtNumber(Math.abs(a.lift) * 100, 1)}`
-                    : ''}
-                </Chip>
-              ) : null
-            )}
-          </div>
-        )}
         <div className="mt-3 flex flex-col gap-1">
           {cats.map(([c, v]) => (
             <Meter
               key={c}
-              label={categoryLabel(c, r.role)}
+              label={categoryLabel(c)}
               value={v / 100}
               tone={v < 45 ? 'red' : v < 60 ? 'orange' : 'blue'}
             />
@@ -210,9 +194,9 @@ function ReportView({ r, version }: { r: GameReport; version: string }): ReactEl
                 <div className="min-w-0">
                   <div className="text-xs text-slate-100">{f.title}</div>
                   {f.detail && <div className="text-[10px] text-slate-400">{f.detail}</div>}
-                  {tipFor(f.id, r.bench, r.role, r.type) && (
+                  {tipFor(f.id, r.bench, r.role) && (
                     <div className="text-[10px] text-lolblue">
-                      → {tipFor(f.id, r.bench, r.role, r.type)}
+                      → {tipFor(f.id, r.bench, r.role)}
                     </div>
                   )}
                 </div>
@@ -294,126 +278,80 @@ function ReportView({ r, version }: { r: GameReport; version: string }): ReactEl
       )}
 
       <Card title={tr('Chiffres clés', 'Key stats')}>
-        {isMode(r.role) ? (
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-            <Stat
-              label={tr('Dégâts / min', 'Damage / min')}
-              value={fmtNumber(Math.round(s.dmgPerMin))}
-              ref_={r.bench.dmgPerMin ? fmtNumber(Math.round(r.bench.dmgPerMin)) : '—'}
-            />
-            <Stat
-              label={tr('Part des dégâts', 'Damage share')}
-              value={fmtPct(s.dmgShare)}
-              ref_={r.bench.dmgShare ? fmtPct(r.bench.dmgShare) : '—'}
-            />
-            <Stat
-              label={tr('Or / min', 'Gold / min')}
-              value={fmtNumber(Math.round(s.goldPerMin))}
-              ref_={r.bench.goldPerMin ? fmtNumber(Math.round(r.bench.goldPerMin)) : '—'}
-            />
-            <Stat
-              label={tr('Morts / 10 min', 'Deaths / 10 min')}
-              value={fr1(s.deathsPer10)}
-              ref_={r.bench.deathsPer10 ? fr1(r.bench.deathsPer10) : '—'}
-            />
-            <Stat
-              label={tr('Participation', 'Kill part.')}
-              value={fmtPct(s.kp)}
-              ref_={fmtPct(r.bench.kp)}
-            />
-            <Stat
-              label={tr('1er objet', '1st item')}
-              value={s.firstItemMin !== null ? `${fr1(s.firstItemMin)} min` : '—'}
-              ref_={`${fr1(r.bench.firstItem)}`}
-            />
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-            <Stat
-              label={tr('CS à 10 min', 'CS at 10 min')}
-              value={s.cs10 !== null ? String(s.cs10) : `${fr1(s.csPerMin)}/min`}
-              ref_={`${Math.round(r.bench.cs10)}`}
-            />
-            <Stat
-              label={tr('Or à 15 min', 'Gold at 15 min')}
-              value={
-                s.goldDiff15 !== null
-                  ? `${s.goldDiff15 >= 0 ? '+' : ''}${fmtNumber(Math.round(s.goldDiff15))}`
-                  : '—'
-              }
-              ref_={r.role === 'jungle' ? 'vs jungler' : tr('vs adversaire', 'vs opponent')}
-            />
-            <Stat
-              label={tr('Participation', 'Kill part.')}
-              value={fmtPct(s.kp)}
-              ref_={fmtPct(r.bench.kp)}
-            />
-            <Stat
-              label={tr('1er objet', '1st item')}
-              value={s.firstItemMin !== null ? `${fr1(s.firstItemMin)} min` : '—'}
-              ref_={`${fr1(r.bench.firstItem)}`}
-            />
-            <Stat
-              label="Vision / min"
-              value={fr1(s.visionPerMin)}
-              ref_={fr1(r.bench.visionPerMin)}
-            />
-            <Stat
-              label={tr('Balises / 10 min', 'Wards / 10 min')}
-              value={s.controlWardsPer10 !== null ? fr1(s.controlWardsPer10) : '—'}
-              ref_={fr1(r.bench.controlWardsPer10)}
-            />
-          </div>
-        )}
-        {!isMode(r.role) && (
-          <div className="mt-2 flex flex-wrap gap-1">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+          <Stat
+            label={tr('CS à 10 min', 'CS at 10 min')}
+            value={s.cs10 !== null ? String(s.cs10) : `${fr1(s.csPerMin)}/min`}
+            ref_={`${Math.round(r.bench.cs10)}`}
+          />
+          <Stat
+            label={tr('Or à 15 min', 'Gold at 15 min')}
+            value={
+              s.goldDiff15 !== null
+                ? `${s.goldDiff15 >= 0 ? '+' : ''}${fmtNumber(Math.round(s.goldDiff15))}`
+                : '—'
+            }
+            ref_={r.role === 'jungle' ? 'vs jungler' : tr('vs adversaire', 'vs opponent')}
+          />
+          <Stat
+            label={tr('Participation', 'Kill part.')}
+            value={fmtPct(s.kp)}
+            ref_={fmtPct(r.bench.kp)}
+          />
+          <Stat
+            label={tr('1er objet', '1st item')}
+            value={s.firstItemMin !== null ? `${fr1(s.firstItemMin)} min` : '—'}
+            ref_={`${fr1(r.bench.firstItem)}`}
+          />
+          <Stat label="Vision / min" value={fr1(s.visionPerMin)} ref_={fr1(r.bench.visionPerMin)} />
+          <Stat
+            label={tr('Balises / 10 min', 'Wards / 10 min')}
+            value={s.controlWardsPer10 !== null ? fr1(s.controlWardsPer10) : '—'}
+            ref_={fr1(r.bench.controlWardsPer10)}
+          />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1">
+          <Chip>
+            {tr('Dragons', 'Dragons')} {o.team.dragon + o.team.elder}/
+            {o.enemy.dragon + o.enemy.elder}
+          </Chip>
+          <Chip>
+            {tr('Larves', 'Grubs')} {o.team.grubs}/{o.enemy.grubs}
+          </Chip>
+          <Chip>
+            {tr('Héraut', 'Herald')} {o.team.herald}/{o.enemy.herald}
+          </Chip>
+          <Chip>
+            {tr('Nashor', 'Baron')} {o.team.baron}/{o.enemy.baron}
+          </Chip>
+          {o.team.atakhan + o.enemy.atakhan > 0 && (
             <Chip>
-              {tr('Dragons', 'Dragons')} {o.team.dragon + o.team.elder}/
-              {o.enemy.dragon + o.enemy.elder}
+              Atakhan {o.team.atakhan}/{o.enemy.atakhan}
             </Chip>
-            <Chip>
-              {tr('Larves', 'Grubs')} {o.team.grubs}/{o.enemy.grubs}
+          )}
+          {o.smited > 0 && (
+            <Chip tone="blue">
+              {o.smited} {tr('au Châtiment', 'with Smite')}
             </Chip>
-            <Chip>
-              {tr('Héraut', 'Herald')} {o.team.herald}/{o.enemy.herald}
-            </Chip>
-            <Chip>
-              {tr('Nashor', 'Baron')} {o.team.baron}/{o.enemy.baron}
-            </Chip>
-            {o.team.atakhan + o.enemy.atakhan > 0 && (
-              <Chip>
-                Atakhan {o.team.atakhan}/{o.enemy.atakhan}
-              </Chip>
-            )}
-            {o.smited > 0 && (
-              <Chip tone="blue">
-                {o.smited} {tr('au Châtiment', 'with Smite')}
-              </Chip>
-            )}
-          </div>
-        )}
+          )}
+        </div>
         <p className="mt-2 text-[10px] text-slate-500">
           {r.benchNote
             ? tr(`Repères : ${r.benchNote}.`, `Benchmarks: ${r.benchNote}.`)
-            : r.benchSource !== 'défaut' && isMode(r.role)
+            : r.benchSource === 'master'
               ? tr(
-                  `Repères : moyennes des joueurs du patch (${roleLabel(r.role)}).`,
-                  `Benchmarks: averages of players this patch (${roleLabel(r.role)}).`
+                  `Repères : moyennes des joueurs Master+ du patch (${roleLabel(r.role)}).`,
+                  `Benchmarks: averages of Master+ players this patch (${roleLabel(r.role)}).`
                 )
-              : r.benchSource === 'master'
+              : r.benchSource === 'gold'
                 ? tr(
-                    `Repères : moyennes des joueurs Master+ du patch (${roleLabel(r.role)}).`,
-                    `Benchmarks: averages of Master+ players this patch (${roleLabel(r.role)}).`
+                    `Repères : moyennes des joueurs Or à Émeraude du patch (${roleLabel(r.role)}).`,
+                    `Benchmarks: averages of Gold to Emerald players this patch (${roleLabel(r.role)}).`
                   )
-                : r.benchSource === 'gold'
-                  ? tr(
-                      `Repères : moyennes des joueurs Or à Émeraude du patch (${roleLabel(r.role)}).`,
-                      `Benchmarks: averages of Gold to Emerald players this patch (${roleLabel(r.role)}).`
-                    )
-                  : tr(
-                      'Repères par défaut (les chiffres Master+ arrivent avec la méta distante).',
-                      'Default benchmarks (Master+ numbers come with the remote meta).'
-                    )}
+                : tr(
+                    'Repères par défaut (les chiffres Master+ arrivent avec la méta distante).',
+                    'Default benchmarks (Master+ numbers come with the remote meta).'
+                  )}
         </p>
       </Card>
     </>
@@ -501,13 +439,14 @@ function SelfCheckCard({
   model
 }: {
   reports: GameReport[]
-  type: GameType | null
+  type: GameType | 'all'
   /** Vérification de l'objet suivant sur les parties collectées (méta du moment). */
   next?: NextBacktest
   model?: NextModel
 }): ReactElement {
   const check = useMemo(() => computeSelfCheck(reports, readDraftLog()), [reports])
-  const name = type ? gameTypeName(type, getLang()) : ''
+  const name =
+    type === 'all' ? tr('classées et normales', 'ranked and normal') : gameTypeName(type, getLang())
   return (
     <Card
       title={tr('L’app t’aide-t-elle ?', 'Does the app help you?')}
@@ -515,8 +454,8 @@ function SelfCheckCard({
     >
       <p className="mb-2 text-[10px] leading-snug text-slate-500">
         {tr(
-          `Tes parties (${name}) où tu as suivi les conseils, comparées aux autres parties du même type. Ce n’est pas une preuve absolue (tu ne suis peut-être pas les conseils dans les mêmes situations), mais un écart net et durable est un bon signe… ou un problème à corriger.`,
-          `Your games (${name}) where you followed the advice, compared with other games of the same type. Not absolute proof (you may not follow the advice in the same situations), but a clear, lasting gap is a good sign… or a problem to fix.`
+          `Tes parties (${name}) où tu as suivi les conseils, comparées aux autres. Ce n’est pas une preuve absolue (tu ne suis peut-être pas les conseils dans les mêmes situations), mais un écart net et durable est un bon signe… ou un problème à corriger.`,
+          `Your games (${name}) where you followed the advice, compared with the others. Not absolute proof (you may not follow the advice in the same situations), but a clear, lasting gap is a good sign… or a problem to fix.`
         )}
       </p>
       <div className="flex flex-col gap-2.5">
@@ -562,13 +501,13 @@ function SelfCheckCard({
   )
 }
 
-function ProgressCard({ l, type }: { l: Learning; type: GameType | null }): ReactElement {
+function ProgressCard({ l, type }: { l: Learning; type: GameType | 'all' }): ReactElement {
   return (
     <Card
       title={tr('Progression et apprentissage', 'Progress & learning')}
       right={
         <Chip>
-          {type ? `${gameTypeName(type, getLang())} · ` : ''}
+          {type !== 'all' ? `${gameTypeName(type, getLang())} · ` : ''}
           {l.games} {tr('parties', 'games')}
         </Chip>
       }
@@ -670,8 +609,8 @@ function ProgressCard({ l, type }: { l: Learning; type: GameType | null }): Reac
           </div>
           <p className="mt-1 text-[10px] text-slate-500">
             {tr(
-              'Ces résultats ajustent légèrement le build conseillé dans les parties aux mêmes règles (classées et normales ensemble, Swiftplay et chaque mode à part ; réglable dans Réglages).',
-              'These results slightly adjust the suggested build in games with the same rules (ranked and normal together, Swiftplay and each mode separately; can be turned off in Settings).'
+              'Ces résultats ajustent légèrement le build conseillé (classées et normales ensemble ; réglable dans Réglages).',
+              'These results slightly adjust the suggested build (ranked and normal together; can be turned off in Settings).'
             )}
           </p>
         </div>
@@ -691,17 +630,16 @@ function typesOf(reports: GameReport[]): { type: GameType; games: number }[] {
 
 export function ReviewTab({ t }: { t: TactiqueState }): ReactElement | null {
   const [selected, setSelected] = useState<number | null>(null)
-  const [picked, setPicked] = useState<GameType | null>(null)
+  const [picked, setPicked] = useState<GameType | 'all'>('all')
   const { gd } = t
-  const { reports, currentType } = t.review
-  // Chaque type de partie se mesure à part : classées, normales, Swiftplay, ARAM… (filtre).
+  const { reports } = t.review
+  // Classées et normales comptent ensemble (mêmes règles, mêmes statistiques) ; filtre facultatif.
   const types = useMemo(() => typesOf(reports), [reports])
-  const type =
-    (picked && types.some((x) => x.type === picked) ? picked : null) ??
-    (currentType && types.some((x) => x.type === currentType) ? currentType : null) ??
-    types[0]?.type ??
-    null
-  const shown = useMemo(() => reports.filter((r) => r.type === type), [reports, type])
+  const type = picked !== 'all' && types.some((x) => x.type === picked) ? picked : 'all'
+  const shown = useMemo(
+    () => (type === 'all' ? reports : reports.filter((r) => r.type === type)),
+    [reports, type]
+  )
   const learning = useMemo(() => computeLearning(shown), [shown])
   if (!gd) return null
   const current =
@@ -718,14 +656,14 @@ export function ReviewTab({ t }: { t: TactiqueState }): ReactElement | null {
         <Card title={tr('Bilan d’après-partie', 'Post-game review')}>
           <p className="text-[11px] leading-relaxed text-slate-400">
             {tr(
-              'À la fin de chaque partie, à n’importe quel poste ou en ARAM, l’application récupère la partie dans le client et analyse votre farm (ou vos dégâts et votre or en ARAM), votre build (comparé aux conseils de chaque moment), vos morts, les objectifs et la vision. Les points faibles qui reviennent sont rappelés avant et pendant les parties suivantes, et vos résultats affinent le build conseillé.',
-              'After each game, in any role or in ARAM, the app fetches the game from the client and reviews your farm (or your damage and gold in ARAM), your build (compared with the advice at each moment), your deaths, objectives and vision. Recurring weaknesses are recalled before and during your next games, and your results refine the suggested build.'
+              'À la fin de chaque partie classée ou normale, à n’importe quel poste, l’application récupère la partie dans le client et analyse votre farm, votre build (comparé aux conseils de chaque moment), vos morts, les objectifs et la vision. Les points faibles qui reviennent sont rappelés avant et pendant les parties suivantes, et vos résultats affinent le build conseillé.',
+              'After each ranked or normal game, in any role, the app fetches the game from the client and reviews your farm, your build (compared with the advice at each moment), your deaths, objectives and vision. Recurring weaknesses are recalled before and during your next games, and your results refine the suggested build.'
             )}
           </p>
           <p className="mt-2 text-[11px] text-slate-400">
             {tr(
-              'Chaque type de partie est mesuré à part (classées, normales, Swiftplay, ARAM, ARAM Mayhem…). Les parties personnalisées et contre l’IA ne sont pas comptées.',
-              'Each game type is measured separately (ranked, normal, Swiftplay, ARAM, ARAM Mayhem…). Custom games and games against AI are not counted.'
+              'Classées et normales comptent ensemble : mêmes règles, mêmes statistiques. L’ARAM, Swiftplay, les modes, les parties personnalisées et contre l’IA ne sont pas comptés.',
+              'Ranked and normal games count together: same rules, same stats. ARAM, Swiftplay, rotating modes, custom games and games against AI are not counted.'
             )}
           </p>
           <p className="mt-2 text-[11px] text-slate-300">
@@ -739,7 +677,7 @@ export function ReviewTab({ t }: { t: TactiqueState }): ReactElement | null {
         <>
           {types.length > 1 && (
             <div className="flex flex-wrap gap-1">
-              {types.map((x) => (
+              {[{ type: 'all' as const, games: reports.length }, ...types].map((x) => (
                 <button
                   key={x.type}
                   type="button"
@@ -749,7 +687,8 @@ export function ReviewTab({ t }: { t: TactiqueState }): ReactElement | null {
                   }}
                   className={`rounded px-1.5 py-0.5 text-[10px] ${x.type === type ? 'bg-lolblue/25 text-white ring-1 ring-lolblue/60' : 'bg-white/5 text-slate-400 hover:bg-white/10'}`}
                 >
-                  {gameTypeName(x.type, getLang())} · {x.games}
+                  {x.type === 'all' ? tr('Toutes', 'All') : gameTypeName(x.type, getLang())} ·{' '}
+                  {x.games}
                 </button>
               ))}
             </div>

@@ -1,5 +1,5 @@
 import type { GameReport } from './postgame'
-import { gameTypeOf, modeOf } from '../../../shared/modes'
+import { gameTypeOf } from '../../../shared/queues'
 
 // « Est-ce que l'app t'aide ? » : tes parties où tu as suivi les conseils, comparées à celles où
 // tu ne les as pas suivis.
@@ -7,8 +7,8 @@ import { gameTypeOf, modeOf } from '../../../shared/modes'
 // - Draft : rang de ton champion dans le classement de l'app au moment où tu l'as verrouillé
 //   (journal de draft enregistré en sélection des champions).
 // C'est une comparaison de tes propres parties, pas une preuve : il faut assez de parties de
-// chaque côté pour qu'un écart veuille dire quelque chose. Elle se fait par type de partie
-// (classées, normales, ARAM…) : les bilans passés ici sont tous du même type.
+// chaque côté pour qu'un écart veuille dire quelque chose. Elle se fait sur les bilans passés ici
+// (classées, normales, ou les deux).
 
 /** Ton choix au moment du verrouillage, d'après le classement de l'app. */
 export interface DraftLogEntry {
@@ -83,7 +83,7 @@ export function draftEntryFor(r: GameReport, log: DraftLogEntry[]): DraftLogEntr
     if (e.champ !== r.champ.id) continue
     if (e.t < start - 15 * 60_000 || e.t > start + 2 * 60_000) continue
     // Draft d'une autre file (sélection annulée puis autre partie…) : pas cette partie.
-    if (e.queue !== undefined && gameTypeOf(e.queue, modeOf(e.queue)) !== r.type) continue
+    if (e.queue !== undefined && gameTypeOf(e.queue) !== r.type) continue
     if (!best || Math.abs(start - e.t) < Math.abs(start - best.t)) best = e
   }
   return best

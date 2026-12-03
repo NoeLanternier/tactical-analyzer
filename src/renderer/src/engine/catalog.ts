@@ -23,7 +23,6 @@ import { profileOf, type MeasuredProfiles } from './threat'
 import { tr } from '../../../shared/i18n'
 import { parseTuning, type EngineTuning } from './tuning'
 import { parseFit, parsePriors, type Priors, type TeamFit } from './stats'
-import { MODES, isModeKey, type ModeKey } from '../../../shared/modes'
 import { parseNext, parseNextModel, type NextModel } from './nextItems'
 
 // Catalogue des builds : base tactique + mise à jour distante éventuelle + build générique pour
@@ -59,60 +58,6 @@ export type DuelPeriod = 'early' | 'mid' | 'late'
 const DUEL_PERIODS: DuelPeriod[] = ['early', 'mid', 'late']
 
 /** Repères d'un jungler Master+ (moyennes du patch, méta distante). */
-/**
- * Ce que renforce un augment, d'après son texte (meta-augments.json) : puissance, dégâts
- * d'attaque, attaques de base, vitesse d'attaque, critiques, effets à l'impact, compétences,
- * accélération, ultime, résistances et PV, soins, boucliers, alliés, vol de vie, mana, vitesse,
- * contrôles, or, sorts d'invocateur, corps à corps, distance.
- */
-export const AUGMENT_TAGS = [
-  'ap',
-  'ad',
-  'attack',
-  'as',
-  'crit',
-  'onhit',
-  'ability',
-  'haste',
-  'ult',
-  'tank',
-  'heal',
-  'shield',
-  'ally',
-  'vamp',
-  'mana',
-  'ms',
-  'cc',
-  'gold',
-  'summoner',
-  'melee',
-  'ranged'
-] as const
-export type AugmentTag = (typeof AUGMENT_TAGS)[number]
-
-/** Augment d'ARAM Mayhem (données du jeu, publiées par la collecte). */
-export interface AugmentInfo {
-  id: number
-  name: string
-  nameFr: string
-  rarity: 'silver' | 'gold' | 'prismatic'
-  /** Chemin de l'icône dans les données du jeu (CommunityDragon). */
-  icon: string
-  /** Description (données du jeu, valeurs remplacées par « x ») ; absente si inconnue. */
-  desc?: string
-  descFr?: string
-  /** Ce que l'augment renforce, de 0 à 1. */
-  tags?: Partial<Record<AugmentTag, number>>
-  /** Objet amélioré (« Upgrade Infinity Edge » → 'Infinity Edge'). */
-  upgrade?: string
-  /** Objets finaux cités dans la description (quêtes « Possède … »). */
-  items?: string[]
-  /** Tous champions confondus : parties, taux de victoire, écart estimé (lissé). */
-  games?: number
-  winRate?: number
-  lift?: number
-}
-
 export interface Benchmark {
   games: number
   /** Sbires + monstres à 10 et 15 min. */
@@ -128,14 +73,6 @@ export interface Benchmark {
   kp: number
   visionPerMin: number
   controlWardsPer10: number
-  /**
-   * Modes sans voie (ARAM…) : or et dégâts aux champions par minute, morts par 10 minutes, part
-   * des dégâts de l'équipe (absents des métas de la Faille).
-   */
-  goldPerMin?: number
-  dmgPerMin?: number
-  deathsPer10?: number
-  dmgShare?: number
 }
 
 export interface Catalog {
@@ -171,25 +108,6 @@ export interface Catalog {
   priors?: Priors
   /** Équilibre de l'équipe mesuré par la collecte (absent des métas plus anciennes). */
   fit?: TeamFit
-  /**
-   * Modes : runes et augments réellement utilisés dans les parties collectées (ARAM Mayhem : pas
-   * de runes). Absent : valeurs par défaut du mode.
-   */
-  features?: { runes: boolean; augments: boolean }
-  /** Augments du mode (ARAM Mayhem) : nom, rareté, icône. */
-  augmentInfo?: Record<number, AugmentInfo>
-  /**
-   * Objets qui vont avec chaque augment (tous champions) : écart de part d'achat par rapport aux
-   * mêmes champions sans l'augment, et écart de taux de victoire (lissé).
-   */
-  augmentItems?: Record<number, { item: string; games: number; uplift: number; lift: number }[]>
-  /** Augments pris ensemble : [parties, écart de taux de victoire] pour 'a|b' (a < b, en texte). */
-  augmentPairs?: Record<string, [number, number]>
-  /**
-   * Méta empruntée à un autre mode (mode privé : ARAM Mayhem joue avec la méta ARAM, Riot ne
-   * publiant pas ses parties).
-   */
-  borrowedFrom?: ModeKey
   /** Source des repères du bilan quand ce ne sont pas ceux de la méta : [français, anglais]. */
   benchNote?: [string, string]
   /**
@@ -305,16 +223,6 @@ const ARCHETYPES: Archetype[] = [
 ]
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-/**
- * Modes sans runes (ARAM Mayhem) : la collecte publie les builds sans page (runes: null). On leur
- * donne la page générique de leur archétype, jamais envoyée au client (runes désactivées).
- */
-function withRunes(x: any): any {
-  return x && x.runes === null && ARCHETYPES.includes(x.archetype)
-    ? { ...x, runes: GENERIC_RUNES[x.archetype as Archetype] }
-    : x
-}
-
 function isBuild(x: any): x is JunglerBuild {
   return x && typeof x.id === 'string' && isBuildShape(x)
 }
@@ -366,8 +274,7 @@ export function mergeOverride(
   const threats = parseThreats(raw?.threats)
   let accepted = 0
   let rejected = 0
-  for (const raw0 of list) {
-    const b = withRunes(raw0)
+  for (const b of list) {
     if (isBuild(b)) {
       builds.set(b.id, {
         ...b,
@@ -382,9 +289,8 @@ export function mergeOverride(
         startOptions: parseStartOptions(b.startOptions),
         bracket,
         situational: parseSituational(b.situational, legacy),
-        variants: parseVariants(Array.isArray(b.variants) ? b.variants.map(withRunes) : b.variants),
+        variants: parseVariants(b.variants),
         choices: parseChoices(b.choices),
-        augments: parseAugmentStats(b.augments),
         next: parseNext(b.next)
       })
       accepted++
@@ -423,10 +329,6 @@ export function mergeOverride(
       defense,
       priors: priors ?? base.priors,
       fit: parseFit(raw?.fit) ?? base.fit,
-      features: parseFeatures(raw?.features) ?? base.features,
-      augmentInfo: parseAugmentInfo(raw?.augmentInfo) ?? base.augmentInfo,
-      augmentItems: parseAugmentItems(raw?.augmentItems) ?? base.augmentItems,
-      augmentPairs: parseAugmentPairs(raw?.augmentPairs) ?? base.augmentPairs,
       threats: threats ?? base.threats,
       threatGames: threats ? (sampleGames ?? undefined) : base.threatGames
     },
@@ -490,148 +392,6 @@ const CONTEXT_KEYS: SituationContext[] = [
 ]
 /** Contextes des objets : composition adverse, et avance ou retard au moment de l'achat. */
 const ITEM_CONTEXT_KEYS: SituationContext[] = [...CONTEXT_KEYS, 'ahead', 'behind']
-
-function parseFeatures(raw: any): Catalog['features'] {
-  if (!raw || typeof raw !== 'object') return undefined
-  if (typeof raw.runes !== 'boolean' || typeof raw.augments !== 'boolean') return undefined
-  return { runes: raw.runes, augments: raw.augments }
-}
-
-const RARITIES = ['silver', 'gold', 'prismatic'] as const
-function parseAugmentInfo(raw: any): Catalog['augmentInfo'] {
-  if (!raw || typeof raw !== 'object') return undefined
-  const out: Record<number, AugmentInfo> = {}
-  for (const [k, a] of Object.entries<any>(raw)) {
-    const id = Number(k)
-    if (!(id > 0) || typeof a?.name !== 'string' || !RARITIES.includes(a.rarity)) continue
-    const tags: Partial<Record<AugmentTag, number>> = {}
-    for (const t of AUGMENT_TAGS) {
-      const w = num(a.tags?.[t])
-      if (w !== null && w > 0) tags[t] = Math.min(1, w)
-    }
-    const items = Array.isArray(a.items)
-      ? a.items.filter((x: unknown): x is string => typeof x === 'string' && !!x).slice(0, 4)
-      : []
-    out[id] = {
-      id,
-      name: a.name,
-      nameFr: typeof a.nameFr === 'string' && a.nameFr ? a.nameFr : a.name,
-      rarity: a.rarity,
-      icon: typeof a.icon === 'string' ? a.icon : '',
-      ...(typeof a.desc === 'string' && a.desc ? { desc: a.desc } : {}),
-      ...(typeof a.descFr === 'string' && a.descFr ? { descFr: a.descFr } : {}),
-      ...(Object.keys(tags).length ? { tags } : {}),
-      ...(typeof a.upgrade === 'string' && a.upgrade ? { upgrade: a.upgrade } : {}),
-      ...(items.length ? { items } : {}),
-      ...(num(a.games) !== null && num(a.winRate) !== null && num(a.lift) !== null
-        ? { games: a.games, winRate: a.winRate, lift: Math.max(-0.1, Math.min(0.1, a.lift)) }
-        : {})
-    }
-  }
-  return Object.keys(out).length ? out : undefined
-}
-
-function parseAugmentItems(raw: any): Catalog['augmentItems'] {
-  if (!raw || typeof raw !== 'object') return undefined
-  const out: NonNullable<Catalog['augmentItems']> = {}
-  for (const [k, list] of Object.entries<any>(raw)) {
-    const id = Number(k)
-    if (!(id > 0) || !Array.isArray(list)) continue
-    const rows = list
-      .filter(
-        (r: any) =>
-          typeof r?.item === 'string' &&
-          num(r.games) !== null &&
-          num(r.uplift) !== null &&
-          num(r.lift) !== null
-      )
-      .map((r: any) => ({
-        item: r.item,
-        games: r.games,
-        uplift: Math.max(-1, Math.min(1, r.uplift)),
-        lift: Math.max(-0.1, Math.min(0.1, r.lift))
-      }))
-    if (rows.length) out[id] = rows
-  }
-  return Object.keys(out).length ? out : undefined
-}
-
-function parseAugmentPairs(raw: any): Catalog['augmentPairs'] {
-  if (!raw || typeof raw !== 'object') return undefined
-  const out: Record<string, [number, number]> = {}
-  for (const [k, v] of Object.entries<any>(raw))
-    if (/^\d+\|\d+$/.test(k) && Array.isArray(v) && num(v[0]) !== null && num(v[1]) !== null)
-      out[k] = [v[0], Math.max(-0.1, Math.min(0.1, v[1]))]
-  return Object.keys(out).length ? out : undefined
-}
-
-/**
- * Catalogue adapté au mode joué. Mode privé (ARAM Mayhem) : la méta empruntée (ARAM) avec les
- * runes et augments du mode ; augments du mode (meta-augments.json) : noms, descriptions et ce
- * qu'ils renforcent, en gardant les statistiques de la méta du mode s'il y en a.
- */
-export function forMode(catalog: Catalog, role: string, augmentsRaw?: unknown): Catalog {
-  if (!isModeKey(role)) return catalog
-  const info = MODES[role]
-  const file = info.augments ? parseAugmentInfo((augmentsRaw as any)?.augmentInfo) : undefined
-  const listed = new Set<number>(
-    (info.gameModes.flatMap((g) => (augmentsRaw as any)?.modes?.[g] ?? []) as unknown[])
-      .map(Number)
-      .filter((x) => x > 0)
-  )
-  let augmentInfo = catalog.augmentInfo
-  if (file) {
-    // Augments de ce mode seulement (listes du jeu), avec les statistiques de la méta s'il y en a.
-    augmentInfo = {}
-    for (const [k, a] of Object.entries(file)) {
-      const id = Number(k)
-      if (listed.size && !listed.has(id)) continue
-      const stats = catalog.augmentInfo?.[id]
-      augmentInfo[id] =
-        stats?.lift !== undefined
-          ? { ...a, games: stats.games, winRate: stats.winRate, lift: stats.lift }
-          : a
-    }
-  }
-  const borrowed = !!info.metaFrom
-  if (!borrowed && augmentInfo === catalog.augmentInfo) return catalog
-  return {
-    ...catalog,
-    augmentInfo,
-    ...(borrowed
-      ? {
-          borrowedFrom: info.metaFrom,
-          features: { runes: info.runes, augments: info.augments },
-          benchNote: [
-            `joueurs ${MODES[info.metaFrom!].name[0]} du patch (les parties ${info.name[0]} ne sont pas publiées par Riot)`,
-            `${MODES[info.metaFrom!].name[1]} players this patch (${info.name[1]} games are not published by Riot)`
-          ] as [string, string],
-          // Statistiques d'augments d'une autre méta : sans objet.
-          augmentItems: undefined,
-          augmentPairs: undefined
-        }
-      : {})
-  }
-}
-
-function parseAugmentStats(raw: any): JunglerBuild['augments'] {
-  if (!Array.isArray(raw)) return undefined
-  const out = raw
-    .filter(
-      (a: any) =>
-        Number(a?.id) > 0 &&
-        num(a?.games) !== null &&
-        num(a?.winRate) !== null &&
-        num(a?.lift) !== null
-    )
-    .map((a: any) => ({
-      id: Number(a.id),
-      games: a.games,
-      winRate: a.winRate,
-      lift: Math.max(-0.1, Math.min(0.1, a.lift))
-    }))
-  return out.length ? out : undefined
-}
 
 function parseThreats(raw: any): Catalog['threats'] {
   if (!raw || typeof raw !== 'object') return undefined
@@ -1088,7 +848,6 @@ function parseJunglerStats(raw: any): Record<string, JunglerStat> | undefined {
   return Object.keys(out).length ? out : undefined
 }
 
-const MODE_BENCH_KEYS = ['goldPerMin', 'dmgPerMin', 'deathsPer10', 'dmgShare'] as const
 const BENCH_KEYS = [
   'games',
   'cs10',
@@ -1110,7 +869,6 @@ function parseBenchmarks(raw: any): Record<string, Benchmark> | undefined {
     // Valeurs aberrantes (trop peu de parties, bug) : ignorées.
     if (b.cs10 <= 0 || b.firstItem <= 0 || b.secondItem <= b.firstItem || b.kp <= 0) continue
     out[id] = Object.fromEntries(BENCH_KEYS.map((k) => [k, b[k]])) as unknown as Benchmark
-    for (const k of MODE_BENCH_KEYS) if ((num(b[k]) ?? 0) > 0) out[id][k] = b[k]
   }
   return Object.keys(out).length ? out : undefined
 }
@@ -1249,6 +1007,19 @@ export function getBuild(
 export interface ValidationReport {
   checkedBuilds: number
   issues: string[]
+}
+
+/** Partie normale : mêmes règles que les classées, comparée aux joueurs des parties classées. */
+export function withNormalNote(catalog: Catalog): Catalog {
+  const level =
+    catalog.statsBracket === 'gold' ? ['Or à Émeraude', 'Gold to Emerald'] : ['Master+', 'Master+']
+  return {
+    ...catalog,
+    benchNote: [
+      `joueurs ${level[0]} en partie classée (mêmes règles que les normales)`,
+      `${level[1]} players in ranked games (same rules as normal games)`
+    ]
+  }
 }
 
 /** Vérifie chaque build contre les données Riot du patch en cours. */

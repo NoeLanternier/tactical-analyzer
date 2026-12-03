@@ -4,8 +4,8 @@ import type { RiotStartBundles } from './types'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * Départs de la boutique, pour chaque carte et mode (Faille CLASSIC, Abîme hurlant ARAM, ARAM
- * Mayhem « KIWI »…), par poste (null : tous les postes).
+ * Départs de la boutique, pour chaque carte et mode du jeu, par poste (null : tous les postes).
+ * L'app ne se sert que de ceux de la Faille (voir riotStartFor).
  */
 export function extractRiotStart(bin: any): RiotStartBundles {
   const out: RiotStartBundles = []
@@ -35,16 +35,8 @@ export function extractRiotStart(bin: any): RiotStartBundles {
   return out
 }
 
-/** Départs d'une carte et d'un mode (entrées sans carte : anciennes copies, Faille CLASSIC). */
-export function riotStartFor(
-  all: RiotStartBundles,
-  map: number,
-  modes: string[]
-): RiotStartBundles {
-  return all.filter((b) =>
-    b.map === undefined
-      ? map === 11 && modes.includes('CLASSIC')
-      : b.map === map && modes.includes(b.mode ?? '')
-  )
+/** Départs de la Faille de l'invocateur (entrées sans carte : anciennes copies de la Faille). */
+export function riotStartFor(all: RiotStartBundles): RiotStartBundles {
+  return all.filter((b) => b.map === undefined || (b.map === 11 && b.mode === 'CLASSIC'))
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

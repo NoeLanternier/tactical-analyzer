@@ -1,7 +1,9 @@
 # Tactical Analyzer
 
-A free desktop companion for League of Legends, for every role (top, jungle, mid, bot, support) and for
-ARAM, ARAM: Mayhem and rotating modes (URF, ARURF, One for All…).
+A free desktop companion for League of Legends, built for **ranked**: every role (top, jungle, mid, bot,
+support) on Summoner's Rift, in ranked and normal games (same rules, same statistics). ARAM, ARAM:
+Mayhem, Swiftplay, rotating modes and Arena are not supported: a banner says so and the game is never
+counted.
 
 - **Champion select**: pick and ban suggestions ranked for the current draft (champion strength this
   patch, direct opponent, synergy with allies and matchups against picked enemies, enemy team
@@ -9,11 +11,7 @@ ARAM, ARAM: Mayhem and rotating modes (URF, ARURF, One for All…).
   Each criterion's weight, champion strength included, is measured every night on the next day's
   games, and the draft advice is checked the same way (Settings, "Engine quality"). Wherever the
   collected games measure something, the measurement decides; hand-written rules remain only where no
-  data exists (champion mastery, pick order, ARAM: Mayhem augments, champions with no data yet).
-- **ARAM and other all-random modes**: your champion and the bench champions ranked for the mode, your
-  allies and your mastery (no bans and no direct opponent in these modes). The app never swaps or
-  rerolls for you. **ARAM: Mayhem**: Riot keeps this mode's games private, so the app uses the ARAM
-  builds (same map, same items) without a rune page.
+  data exists (champion mastery, pick order, champions with no data yet).
 - **Runes and items**: a rune page and an item order adapted to the enemy team, sent to the client as
   the app's own rune page and item set. During the game, the suggested build keeps adapting to the
   enemy items and to your inventory (build suggestions only). Items 2 to 6 are chosen one at a time from
@@ -33,17 +31,13 @@ ARAM, ARAM: Mayhem and rotating modes (URF, ARURF, One for All…).
   day's games (result shown in Settings), and is currently off on Summoner's Rift, where every sell-and-buy
   went with losing.
 - **Post-game review**: farm, gold and level against your direct opponent, build compared with the
-  suggestion at each purchase, deaths, objectives and vision, against benchmarks of your role and rank
-  (in ARAM and the other modes: damage and gold per minute, damage share, deaths and build, against
-  benchmarks of the mode; in ARAM: Mayhem, ARAM benchmarks scaled to the players of your own Mayhem
-  games). Each game type is measured on its own: ranked, normal (same benchmarks, same rules),
-  Swiftplay (accelerated game: benchmarks from the other players in your role in your Swiftplay games)
-  and each mode. Custom games, games against AI and games smaller than 5v5 are never counted.
+  suggestion at each purchase, deaths, objectives and vision, against benchmarks of your role and rank.
+  Ranked and normal games count together (same rules, same benchmarks; normal games are marked as such),
+  so every reviewed game helps your ranked statistics. Custom games, games against AI and games smaller
+  than 5v5 still get suggestions but are never counted.
 
 Statistics come from a nightly job ([tactique-meta](https://github.com/NoeLanternier/tactique-meta))
-that reads ranked solo games of Master+ and Gold to Emerald players, and the ARAM and rotating-mode
-games of those players and of the players they meet in these modes (ARAM: Mayhem games are not
-available in the Riot API), through the official Riot API (League-V4, Match-V5) and publishes aggregated, anonymous statistics. The Riot API key is only used by
+that reads ranked solo games of Master+ and Gold to Emerald players through the official Riot API (League-V4, Match-V5) and publishes aggregated, anonymous statistics. The Riot API key is only used by
 that job (GitHub Actions secret); this app never contains or uses an API key.
 
 ## Riot policies
@@ -57,9 +51,6 @@ This edition follows the [Riot Games third-party policies](https://developer.rio
   local client API (rune page, item set, champion select) and the Live Client Data API.
 - Only information that players can see in the client or the game is used; no hidden information
   about other players.
-- In ARAM, champion select only shows a ranking of your champion and the bench; swapping and rerolling
-  stay manual. ARAM: Mayhem augments are not ranked or suggested: Riot keeps the mode's game data
-  private.
 - Free, no ads, no paid feature.
 
 The source of truth for the edition is `src/shared/edition.ts` (`RIOT_COMPLIANT = true`).

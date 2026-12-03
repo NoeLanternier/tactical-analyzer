@@ -28,7 +28,6 @@ import { langFromLocale, setLang, tr, type Lang } from '../shared/i18n'
 import { loadMetaText, saveMetaText } from './metaCache'
 import { diag } from './diag'
 import { getRiotStart } from './riotStart'
-import { RIOT_COMPLIANT } from '../shared/edition'
 import {
   metaFallbackUrl,
   type ItemSetPayload,
@@ -268,15 +267,6 @@ function registerIpc(): void {
     'get-recommended-runes',
     (_e, championId: number, position: string, mapId?: number) =>
       lcu.getRecommendedRunes(championId, position, Number(mapId) || 11)
-  )
-  // Banc et relances : actions dans le client, édition personnelle seulement.
-  ipcMain.handle('swap-with-bench', (_e, championId: number) =>
-    RIOT_COMPLIANT
-      ? { success: false, error: 'unsupported' }
-      : lcu.swapWithBench(Number(championId))
-  )
-  ipcMain.handle('reroll', () =>
-    RIOT_COMPLIANT ? { success: false, error: 'unsupported' } : lcu.reroll()
   )
   ipcMain.handle('get-riot-start', (_e, alias: string) => getRiotStart(String(alias)))
 

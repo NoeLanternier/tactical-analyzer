@@ -190,8 +190,6 @@ export function buildGameData(raw: RawGameData): GameData {
   for (const [idStr, it] of Object.entries<any>(raw.itemsEn?.data ?? {})) {
     const id = Number(idStr)
     const onRift = Boolean(it.maps?.['11'])
-    // Objets de l'Abîme hurlant (ARAM, ARAM Mayhem) absents de la Faille : objets finaux aussi.
-    const onAbyss = Boolean(it.maps?.['12'])
     const purchasable = it.gold?.purchasable !== false && it.inStore !== false
     const tags: string[] = Array.isArray(it.tags) ? it.tags : []
     const into: number[] = Array.isArray(it.into) ? it.into.map(Number) : []
@@ -216,7 +214,7 @@ export function buildGameData(raw: RawGameData): GameData {
       description,
       isBoots: tags.includes('Boots') && total >= 900,
       isLegendary:
-        (onRift || onAbyss) &&
+        onRift &&
         (into.length === 0 || intoOnlyEvolutions) &&
         total >= 2000 &&
         !tags.includes('Consumable') &&
@@ -226,7 +224,7 @@ export function buildGameData(raw: RawGameData): GameData {
       traits: itemTraits(description, it.stats ?? {})
     }
     items.set(id, item)
-    // On privilégie la version achetable sur la Faille (Arena/ARAM ont des doublons de noms).
+    // On privilégie la version achetable sur la Faille (Arène et autres cartes : doublons de noms).
     const rank =
       (onRift ? 4 : 0) + (purchasable ? 2 : 0) + (it.requiredChampion || it.requiredAlly ? -8 : 0)
     candidates.push({ item, rank })

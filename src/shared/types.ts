@@ -45,16 +45,12 @@ export interface DraftState {
   pickTurn: boolean
   /** Phase du minuteur de sélection : PLANNING, BAN_PICK, FINALIZATION... */
   timerPhase: string
-  /** Modes tirés au hasard (ARAM…) : champions du banc, relances restantes. */
-  benchEnabled: boolean
-  benchIds: number[]
-  rerolls: number
 }
 
 /** File de la partie en cours (salon, sélection ou partie), lue dans le client. */
 export interface GameQueue {
   queueId: number
-  /** Mode du jeu : « CLASSIC », « ARAM », « KIWI » (ARAM Mayhem)… */
+  /** Mode du jeu : « CLASSIC » sur la Faille (les autres ne sont pas pris en charge). */
   gameMode: string
   mapId: number
 }
@@ -87,10 +83,7 @@ export const EMPTY_DRAFT: DraftState = {
   bannedIds: [],
   banTurn: false,
   pickTurn: false,
-  timerPhase: '',
-  benchEnabled: false,
-  benchIds: [],
-  rerolls: 0
+  timerPhase: ''
 }
 
 export interface RunePagePayload {
@@ -109,7 +102,7 @@ export interface ItemSetBlock {
 export interface ItemSetPayload {
   title: string
   championId: number
-  /** Carte du set (11 Faille, 12 Abîme hurlant ; 0 : toutes). */
+  /** Carte du set (11 : Faille de l'invocateur). */
   map?: number
   blocks: ItemSetBlock[]
 }
@@ -162,7 +155,7 @@ export interface LiveKill {
 
 export interface LiveGameData {
   gameTime: number
-  /** Mode du jeu (« CLASSIC », « ARAM », « KIWI »…) et carte, selon l'API en jeu. */
+  /** Mode du jeu (« CLASSIC »…) et carte, selon l'API en jeu. */
   gameMode?: string
   mapNumber?: number
   /** Éliminations de champions depuis le début de la partie. */
@@ -326,9 +319,6 @@ export interface TactiqueApi {
     position: string,
     mapId?: number
   ) => Promise<RecommendedRunePage[]>
-  /** Modes tirés au hasard : prendre un champion du banc, ou relancer (édition personnelle). */
-  swapWithBench: (championId: number) => Promise<ActionResult>
-  reroll: () => Promise<ActionResult>
   /** Départs proposés par la boutique du jeu pour ce champion (édition personnelle, sinon null). */
   getRiotStart: (alias: string) => Promise<RiotStartBundles | null>
   getChampionPool: () => Promise<ChampionPool>

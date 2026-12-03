@@ -167,7 +167,7 @@ export class LcuService extends EventEmitter {
 
     const myPickActions = actions.filter((a) => a.actorCellId === localCellId && a.type === 'pick')
     let isLocked = myPickActions.some((a) => a.completed)
-    // Modes sans action de pick (ARAM, aléatoire...) : un championId définitif vaut verrouillage.
+    // Sélection sans action de pick (aléatoire…) : un championId définitif vaut verrouillage.
     if (myPickActions.length === 0 && me?.championId) isLocked = true
     if (data.timer?.phase === 'FINALIZATION' && me?.championId) isLocked = true
 
@@ -181,12 +181,6 @@ export class LcuService extends EventEmitter {
     for (const id of [...(data.bans?.myTeamBans ?? []), ...(data.bans?.theirTeamBans ?? [])])
       if (id > 0) bannedIds.add(id)
 
-    // Banc (modes tirés au hasard) : ancien format (identifiants) ou nouveau (objets).
-    const bench: number[] = Array.isArray(data.benchChampions)
-      ? data.benchChampions.map((b: any) => Number(b?.championId ?? b))
-      : Array.isArray(data.benchChampionIds)
-        ? data.benchChampionIds.map(Number)
-        : []
     const draft: DraftState = {
       localChampId,
       isLocked,
@@ -201,10 +195,7 @@ export class LcuService extends EventEmitter {
       bannedIds: [...bannedIds],
       banTurn: inProgress('ban'),
       pickTurn: inProgress('pick'),
-      timerPhase: String(data.timer?.phase ?? ''),
-      benchEnabled: Boolean(data.benchEnabled),
-      benchIds: bench.filter((id) => Number.isFinite(id) && id > 0),
-      rerolls: Math.max(0, Number(data.rerollsRemaining ?? me?.rerollsRemaining ?? 0) || 0)
+      timerPhase: String(data.timer?.phase ?? '')
     }
     debugLog('draft', { phase: this.phase, timer: data.timer?.phase, draft })
     this.setDraft(draft)
@@ -452,45 +443,6 @@ export class LcuService extends EventEmitter {
           error: `${tr('Set refusé', 'Item set refused')} (${LcuService.errorMessage(put)})`
         }
       return { success: true }
-    } catch (error) {
-      return { success: false, error: String((error as Error)?.message ?? error) }
-    }
-  }
-
-  // --- Banc et relances (modes tirés au hasard) -----------------------------------------------
-
-  /** Prend un champion du banc (ARAM…). */
-  async swapWithBench(championId: number): Promise<ActionResult> {
-    try {
-      if (!this.draft.benchIds.includes(championId))
-        return { success: false, error: tr('Champion absent du banc', 'Champion not on the bench') }
-      const res = await this.request(
-        'POST',
-        `/lol-champ-select/v1/session/bench/swap/${championId}`
-      )
-      return res.ok
-        ? { success: true }
-        : {
-            success: false,
-            error: `${tr('Échange refusé', 'Swap refused')} (${LcuService.errorMessage(res)})`
-          }
-    } catch (error) {
-      return { success: false, error: String((error as Error)?.message ?? error) }
-    }
-  }
-
-  /** Relance le champion (ARAM…) : le champion actuel part sur le banc. */
-  async reroll(): Promise<ActionResult> {
-    try {
-      if (this.draft.rerolls <= 0)
-        return { success: false, error: tr('Plus de relance', 'No reroll left') }
-      const res = await this.request('POST', '/lol-champ-select/v1/session/my-selection/reroll')
-      return res.ok
-        ? { success: true }
-        : {
-            success: false,
-            error: `${tr('Relance refusée', 'Reroll refused')} (${LcuService.errorMessage(res)})`
-          }
     } catch (error) {
       return { success: false, error: String((error as Error)?.message ?? error) }
     }
