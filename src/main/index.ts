@@ -46,6 +46,11 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0)
 }
 
+// Calcul d'occultation des fenêtres de Chromium désactivé : il est à l'origine des clics avalés
+// (voir plus bas). Il ne sert qu'à économiser le rendu des fenêtres cachées, ce que l'overlay refuse
+// de toute façon (backgroundThrottling: false).
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+
 let mainWindow: BrowserWindow | null = null
 
 /**
@@ -93,6 +98,8 @@ function setKeyboard(win: BrowserWindow, on: boolean): void {
     // Le focus revient à la fenêtre d'avant (le jeu).
     win.blur()
     win.setFocusable(false)
+    // (Electron retire alors la fenêtre de la barre des tâches : on l'y remet, comme au lancement.)
+    win.setSkipTaskbar(false)
   }
 }
 /**
@@ -125,6 +132,57 @@ function reassertWindow(win: BrowserWindow, reason: string): void {
   win.moveTop()
   applyMouseMode(win)
   refreshMouseHook(win)
+  relayoutPanel(win)
+}
+
+/**
+ * Clics avalés : le survol marchait (boutons surlignés) mais aucun clic ne passait, alors que le
+ * raccourci marchait (souvent après un démarrage de Windows, un verrouillage ou un écran mis en
+ * veille). Cause, dans Chromium : les clics d'une page passent par une petite fenêtre Windows posée
+ * sur elle (« fenêtre d'entrée »). Quand la fenêtre de l'app est jugée cachée (session verrouillée,
+ * écran éteint, fenêtre recouverte), Chromium masque la fenêtre d'entrée ; avec backgroundThrottling
+ * désactivé, il ne la réaffiche jamais. Les clics arrivent alors sur la fenêtre principale qui, ne
+ * prenant jamais le focus (focusable: false), les jette (WM_MOUSEACTIVATE → MA_NOACTIVATEANDEAT) ;
+ * les mouvements de la souris, eux, passent toujours.
+ *
+ * - Prévention : calcul d'occultation désactivé (en tête de fichier).
+ * - Secours : WM_MOUSEACTIVATE n'arrive à la fenêtre principale que si un clic va être jeté (hors
+ *   saisie au clavier, où la fenêtre peut prendre le focus). Le panneau est alors redimensionné
+ *   d'un pixel puis remis : à chaque redimensionnement, Chromium replace et réaffiche la fenêtre
+ *   d'entrée. Si un clic est encore jeté juste après, le panneau est rechargé. Le même
+ *   redimensionnement suit un déverrouillage, un réveil, un changement d'écran et le raccourci.
+ */
+const WM_MOUSEACTIVATE = 0x0021
+let relayoutAt = 0
+let relayoutPending = false
+let swallowedLoggedAt = 0
+function relayoutPanel(win: BrowserWindow): void {
+  if (win.isDestroyed() || relayoutPending) return
+  relayoutAt = Date.now()
+  relayoutPending = true
+  const b = windowBounds(settings.side)
+  win.setBounds({ ...b, height: b.height - 1 })
+  setTimeout(() => {
+    relayoutPending = false
+    if (!win.isDestroyed()) win.setBounds(windowBounds(settings.side))
+  }, 50)
+}
+function onMouseActivate(win: BrowserWindow, lParam: Buffer): void {
+  if (keyboard) return
+  const now = Date.now()
+  // Déjà redimensionné il y a peu et toujours des clics jetés : panneau rechargé.
+  const again = now - relayoutAt < 15000
+  if (again || now - swallowedLoggedAt > 60000) {
+    swallowedLoggedAt = now
+    diag('clic avalé', {
+      // Zone visée (1 : page) et bouton (513 : gauche), tels que Windows les donne.
+      hit: lParam.length >= 4 ? lParam.readInt16LE(0) : null,
+      button: lParam.length >= 4 ? lParam.readUInt16LE(2) : null,
+      repair: again ? 'panneau rechargé' : 'panneau redimensionné'
+    })
+  }
+  // Hors du traitement du message Windows en cours.
+  setTimeout(() => (again ? recoverRenderer(win, 'clics avalés') : relayoutPanel(win)), 0)
 }
 
 /**
@@ -222,6 +280,10 @@ function createWindow(): void {
   mainWindow.setSkipTaskbar(false)
 
   mainWindow.on('ready-to-show', () => mainWindow?.showInactive())
+  if (process.platform === 'win32') {
+    const w = mainWindow
+    w.hookWindowMessage(WM_MOUSEACTIVATE, (_wParam, lParam) => onMouseActivate(w, lParam))
+  }
   mainWindow.on('closed', () => (mainWindow = null))
   const win = mainWindow
   win.webContents.on('did-finish-load', () => (lastBeat = Date.now()))

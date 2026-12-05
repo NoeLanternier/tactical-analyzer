@@ -68,6 +68,11 @@ re-applied, panel reloaded if it stopped responding). Otherwise press **Ctrl + S
 the window and reloads the panel if it is not responding. What happened is written to
 `%APPDATA%\tactical-analyzer\diagnostic.log` (attach it to a bug report).
 
+If hovering still highlights buttons but clicks do nothing (often after Windows starts, locks or turns
+the screen off), a Chromium flaw hid the small window that carries the page's clicks. The calculation
+that hid it is turned off, and if a click is still lost, the app notices, resizes the panel by one pixel
+(which brings that window back) or reloads it if needed. **Ctrl + Shift + T** does the same.
+
 ## Development
 
 ```
