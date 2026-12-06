@@ -423,6 +423,14 @@ function antiHealComponentOf(gd: GameData, item: ItemInfo): ItemInfo | undefined
 }
 
 /** Valeur de composants déjà possédés pour un objet (consomme l'inventaire). */
+/** Familier de jungle (Scorchclaw, Gustwalker, Mosstomper), y compris ses formes évoluées. */
+const isJunglePet = (i: ItemInfo): boolean =>
+  i.tags.includes('Jungle') &&
+  !i.tags.includes('Consumable') &&
+  !i.tags.includes('Trinket') &&
+  i.into.length === 0 &&
+  i.total >= 300
+
 function ownedComponentValue(gd: GameData, item: ItemInfo, inventory: Map<number, number>): number {
   let value = 0
   for (const compId of item.from) {
@@ -989,6 +997,15 @@ export function buildItemPlan(
       !i.tags.includes('Consumable') && !i.tags.includes('Trinket') && !i.tags.includes('Jungle')
   )
   for (const s of steps) if (s.kind === 'starter' && !pet && started) s.owned = true
+  // Familier de jungle : un seul par partie, choisi au départ. Celui qu'on a pris remplit l'étape,
+  // même si ce n'est pas celui conseillé (Scorchclaw au lieu de Gustwalker) : on ne propose jamais
+  // d'en racheter un autre. Sans familier une fois la partie lancée : étape retirée.
+  const ownedPet = ownedItems.find(isJunglePet)
+  const petStep = pet ? steps.findIndex((s) => s.kind === 'starter' && s.item.id === pet.id) : -1
+  if (petStep >= 0 && !steps[petStep].owned) {
+    if (ownedPet) steps[petStep] = { ...steps[petStep], item: ownedPet, owned: true }
+    else if (started) steps.splice(petStep, 1)
+  }
   // Le composant anti-soins est considéré acquis si un objet à Blessures graves est possédé.
   for (const s of steps)
     if (s.kind === 'antiheal' && ownedItems.some((i) => i.grievous || i.from.includes(s.item.id)))
