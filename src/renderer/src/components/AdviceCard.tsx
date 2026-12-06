@@ -81,21 +81,41 @@ function FactorChips({
   )
 }
 
+/**
+ * Tes chances avec ce champion, qui font le classement : taux de victoire dans cette draft, plus ta
+ * maîtrise, tes parties et l'équilibre de l'équipe. En petit, s'il diffère : le taux général (celui
+ * d'un joueur moyen dans cette draft, sans ces trois critères).
+ */
 function WinRate({ p }: { p: PickAdvice }): ReactElement {
+  const general = Math.abs(p.score - p.winRate) >= 0.0005
   return (
     <span
       title={
-        p.lowData
-          ? tr(
+        tr(
+          'Tes chances avec ce champion (elles font le classement) : taux de victoire dans cette draft, plus ta maîtrise, tes parties et l’équilibre de l’équipe. En dessous : le taux général, sans ces trois critères.',
+          'Your chances with this champion (they set the ranking): win rate in this draft, plus your mastery, your games and team balance. Below: the overall rate, without these three.'
+        ) +
+        (p.lowData
+          ? ' ' +
+            tr(
               'Peu de parties ce patch : estimation incertaine.',
               'Few games this patch: uncertain estimate.'
             )
-          : undefined
+          : '')
       }
-      className={`shrink-0 text-xs font-bold tabular-nums ${p.lowData ? 'text-slate-500' : p.winRate >= 0.51 ? 'text-emerald-300' : p.winRate <= 0.49 ? 'text-orange-300' : 'text-slate-300'}`}
+      className="flex shrink-0 flex-col items-end leading-tight"
     >
-      {p.lowData ? '≈ ' : ''}
-      {pct(p.winRate)}
+      <span
+        className={`text-xs font-bold tabular-nums ${p.lowData ? 'text-slate-500' : p.score >= 0.51 ? 'text-emerald-300' : p.score <= 0.49 ? 'text-orange-300' : 'text-slate-300'}`}
+      >
+        {p.lowData ? '≈ ' : ''}
+        {pct(p.score)}
+      </span>
+      {general && (
+        <span className="text-[9px] tabular-nums text-slate-500">
+          {tr('général', 'overall')} {pct(p.winRate)}
+        </span>
+      )}
     </span>
   )
 }
@@ -461,12 +481,12 @@ export function AdviceCard({ t }: { t: TactiqueState }): ReactElement | null {
           <p className="mb-2 text-[10px] leading-snug text-slate-500">
             {advice.known.allies + advice.known.enemies === 0
               ? tr(
-                  'Aucun champion choisi : conseils sur la méta seule, affinés à chaque choix.',
-                  'No champion picked yet: advice from the meta alone, refined with each pick.'
+                  'Aucun champion choisi : conseils sur la méta seule, affinés à chaque choix. Grand pourcentage : tes chances (draft, maîtrise, tes parties, équipe), qui font le classement ; en petit, le taux général.',
+                  'No champion picked yet: advice from the meta alone, refined with each pick. Big percentage: your chances (draft, mastery, your games, team), which set the ranking; small: the overall rate.'
                 )
               : tr(
-                  `D’après ${advice.known.allies}/4 alliés et ${advice.known.enemies}/5 adversaires choisis. Chiffres colorés : effet de chaque critère, en points de victoire.`,
-                  `Based on ${advice.known.allies}/4 allies and ${advice.known.enemies}/5 enemies picked. Colored numbers: effect of each criterion, in win-rate points.`
+                  `D’après ${advice.known.allies}/4 alliés et ${advice.known.enemies}/5 adversaires choisis. Grand pourcentage : tes chances (draft, maîtrise, tes parties, équipe), qui font le classement ; en petit, le taux général. Chiffres colorés : effet de chaque critère, en points de victoire.`,
+                  `Based on ${advice.known.allies}/4 allies and ${advice.known.enemies}/5 enemies picked. Big percentage: your chances (draft, mastery, your games, team), which set the ranking; small: the overall rate. Colored numbers: effect of each criterion, in win-rate points.`
                 )}
           </p>
           {advice.myPick && (
@@ -474,8 +494,8 @@ export function AdviceCard({ t }: { t: TactiqueState }): ReactElement | null {
               {tr('Ton choix', 'Your pick')}{' '}
               <b className="text-slate-100">{advice.myPick.champ.label}</b>{' '}
               {tr(
-                `: ${advice.myPick.rank}ᵉ sur ${advice.ranking.length} dans cette draft (${pct(advice.myPick.winRate)}).`,
-                `: #${advice.myPick.rank} of ${advice.ranking.length} in this draft (${pct(advice.myPick.winRate)}).`
+                `: ${advice.myPick.rank}ᵉ sur ${advice.ranking.length} dans cette draft (${pct(advice.myPick.score)}).`,
+                `: #${advice.myPick.rank} of ${advice.ranking.length} in this draft (${pct(advice.myPick.score)}).`
               )}
             </p>
           )}
