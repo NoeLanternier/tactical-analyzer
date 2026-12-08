@@ -1271,6 +1271,15 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
 
   // Conformité aux conseils de l'app, achat par achat (inventaires reconstitués).
   const purchases: PurchaseCheck[] = []
+  // Le conseil de l'app a-t-il proposé un objet anti-soins pendant la partie, avant qu'il soit
+  // acheté (null : pas de conseil calculé) ? Le bilan ne juge pas l'anti-soins que l'app n'a pas
+  // conseillé : ni reproche s'il manque, ni bon point s'il est pris.
+  let advisedAntiHeal: boolean | null = null
+  const noteAntiHeal = (plan: ItemPlan): void => {
+    advisedAntiHeal =
+      !!advisedAntiHeal ||
+      plan.steps.some((s) => !s.owned && (s.kind === 'antiheal' || s.item.grievous))
+  }
   const found = champ ? getBuild(catalog, champ, jungle) : null
   const baseBuild = found?.build ?? null
   // Hors jungle, sans départ dans la méta : départ habituel du poste.
@@ -1327,6 +1336,7 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
     const meLive = live.allPlayers.find((p) => p.riotId === live.activePlayer?.riotId) ?? null
     if (meLive) meLive.items = meLive.items.filter((i) => !gd.items.get(i.itemID)?.isLegendary)
     const plan = planAt(live, meLive, 0)
+    noteAntiHeal(plan)
     const pending = plan.steps.filter((s) => !s.owned && s.item.isLegendary).map((s) => s.item)
     const firstN = pending.slice(0, legendaries.length)
     const missing = firstN.filter((x) => !legendaries.some((l) => l.id === x.id))
@@ -1354,6 +1364,7 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
       const live = liveAt(gd, facts, t)
       const meLive = live.allPlayers.find((p) => p.riotId === live.activePlayer?.riotId) ?? null
       const plan = planAt(live, meLive, live.activePlayer?.currentGold ?? 0)
+      noteAntiHeal(plan)
       const pending = plan.steps.filter((s) => !s.owned && s.item.isLegendary)
       const item = gd.items.get(b.id)!
       const same = (x: ItemInfo): boolean => x.id === item.id || x.name === item.name
@@ -1406,7 +1417,9 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
       })
   }
 
-  // Anti-soins : besoin estimé comme l'app le fait avant la partie.
+  // Anti-soins : jugé seulement si le conseil de l'app en contenait un pendant la partie (il ne
+  // l'impose face aux soins que si la collecte le mesure gagnant, voir items.ts). Sans conseil
+  // calculé (méta absente) : besoin estimé comme avant, d'après les soins adverses.
   const preThreat = analyzeThreat(
     gd,
     foes.map((p) => p.champ),
@@ -1417,7 +1430,7 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
   )
   const grievousBuy = buys.find((b) => gd.items.get(b.id)?.grievous)
   const ownsGrievous = !!grievousBuy || me.items.some((id) => gd.items.get(id)?.grievous)
-  if (preThreat.metrics.heal >= 0.55 && minutes >= 18) {
+  if (preThreat.metrics.heal >= 0.55 && minutes >= 18 && advisedAntiHeal !== false) {
     const healers = [...foes]
       .sort((a, b) => b.heal - a.heal)
       .slice(0, 2)
@@ -1431,7 +1444,12 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
         cat: 'build',
         tone: 'bad',
         title: tr('Pas d’anti-soins', 'No anti-heal'),
-        detail: tr(`Soins adverses importants (${healers}).`, `Strong enemy healing (${healers}).`),
+        detail: advisedAntiHeal
+          ? tr(
+              `Soins adverses importants (${healers}) : le conseil de l’app comprenait l’anti-soins.`,
+              `Strong enemy healing (${healers}): the app’s advice included anti-heal.`
+            )
+          : tr(`Soins adverses importants (${healers}).`, `Strong enemy healing (${healers}).`),
         impact: 0.7
       })
     } else if (grievousBuy && grievousBuy.t > 18 * 60) {
