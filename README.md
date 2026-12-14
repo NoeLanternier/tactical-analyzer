@@ -16,7 +16,9 @@ counted.
   the app's own rune page and item set. During the game, the suggested build keeps adapting to the
   enemy items and to your inventory (build suggestions only). Items 2 to 6 are chosen one at a time from
   the items you already have and the game state (measured at equal gold on collected games; the 2nd core
-  item is only replaced once this is shown to win on the next day's games). Against a main threat (an
+  item is only replaced once this is shown to win on the next day's games). Each piece of that advice
+  (purchase threshold, specific enemies, measured defense) is tested every night on the same purchases,
+  and dropped only where the advice clearly wins more without it. Against a main threat (an
   enemy with far more items than their team, or the one causing most of your recent deaths), defense is
   prioritized only where collected games show it wins. Rune, boots, start and skill suggestions are also
   checked every night against the next day's games; the start,

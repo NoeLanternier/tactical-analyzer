@@ -35,6 +35,42 @@ export interface NextModel {
    * l'objet suivant est mesuré.
    */
   defenseGain?: { fedAp: number; fedAd: number; behind: number; heal: number }
+  /**
+   * Version du conseil d'objet suivant choisie par la collecte (meta.advice, depuis le 14 décembre
+   * 2026) : ses variantes sont jugées sur les mêmes achats, et l'une ne remplace le conseil que si
+   * elle gagne nettement plus. Absent : conseil complet.
+   */
+  advice?: AdviceConfig
+}
+
+/** Pièces du conseil d'objet suivant (voir NextModel.advice). */
+export interface AdviceConfig {
+  variant: string
+  /** Achats de l'objet par ce champion à ce stade pour qu'il puisse être conseillé. */
+  minItem: number
+  /** Objets face aux adversaires précis. */
+  counters: boolean
+  /** Défense mesurée face à une menace. */
+  defense: boolean
+}
+
+/** meta.advice publiée par la collecte (null si absente ou mal formée). */
+export function parseAdvice(raw: unknown): AdviceConfig | undefined {
+  const r = raw as Record<string, unknown> | null
+  if (!r || typeof r !== 'object' || typeof r.variant !== 'string') return undefined
+  const minItem = Number(r.minItem)
+  if (
+    !Number.isFinite(minItem) ||
+    typeof r.counters !== 'boolean' ||
+    typeof r.defense !== 'boolean'
+  )
+    return undefined
+  return {
+    variant: r.variant,
+    minItem: Math.max(0, Math.min(1000, minItem)),
+    counters: r.counters,
+    defense: r.defense
+  }
 }
 
 export const DEFAULT_NEXT_MODEL: NextModel = {

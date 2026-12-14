@@ -23,7 +23,7 @@ import { profileOf, type MeasuredProfiles } from './threat'
 import { tr } from '../../../shared/i18n'
 import { parseTuning, type EngineTuning } from './tuning'
 import { parseFit, parsePriors, type Priors, type TeamFit } from './stats'
-import { parseNext, parseNextModel, type NextModel } from './nextItems'
+import { parseAdvice, parseNext, parseNextModel, type NextModel } from './nextItems'
 
 // Catalogue des builds : base tactique + mise à jour distante éventuelle + build générique pour
 // tout champion absent de la base (nouveau champion, pick original...).
@@ -324,7 +324,8 @@ export function mergeOverride(
         swaps: swapsHelp(backtest?.swap),
         second: proven(backtest?.next?.ranks?.['1']),
         defense: defenseTrust(defense),
-        defenseGain: defenseGain(defense)
+        defenseGain: defenseGain(defense),
+        advice: parseAdvice(raw?.advice) ?? base.nextModel?.advice
       },
       defense,
       priors: priors ?? base.priors,

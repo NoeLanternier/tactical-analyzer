@@ -107,6 +107,25 @@ export function DraftProofText({ d }: { d?: DraftProof }): ReactElement | null {
   )
 }
 
+/** Nom d'une version du conseil d'objet suivant (meta.advice.variant). */
+function adviceLabel(variant: string): [string, string] {
+  switch (variant) {
+    case 'brut':
+      return [
+        'mesure seule (sans seuil, adversaires ni défense)',
+        'measure only (no threshold, enemies or defense)'
+      ]
+    case 'sansSeuil':
+      return ['complet, sans seuil d’achats', 'full, without purchase threshold']
+    case 'sansContres':
+      return ['complet, sans les adversaires précis', 'full, without specific enemies']
+    case 'sansDefense':
+      return ['complet, sans la défense mesurée', 'full, without measured defense']
+    default:
+      return ['complet', 'full']
+  }
+}
+
 export function NextProof({
   bt,
   model,
@@ -165,6 +184,16 @@ export function NextProof({
           ` (± ${fmtNumber(2 * g.se * 100, 1)}) · ${fmtNumber(g.followed)} matching purchases, ${fmtNumber(g.other)} others`
         )}
       </p>
+      {model?.advice && (
+        <p>
+          {tr('Version du conseil : ', 'Advice version: ')}
+          <b className="text-slate-200">{tr(...adviceLabel(model.advice.variant))}</b>
+          {tr(
+            ' (ses variantes sont jugées sur les mêmes achats ; l’une ne la remplace que si elle gagne nettement plus)',
+            ' (its variants are judged on the same purchases; one replaces it only if it clearly wins more)'
+          )}
+        </p>
+      )}
       {bt.old && (
         <p>
           {tr('Ancien conseil (objets les plus construits) ', 'Old advice (most built items) ')}

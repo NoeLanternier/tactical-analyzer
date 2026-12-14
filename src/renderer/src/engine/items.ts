@@ -503,6 +503,11 @@ export function buildItemPlan(
   counterWeight = 1,
   nextModel: NextModel = DEFAULT_NEXT_MODEL
 ): ItemPlan {
+  // Version du conseil choisie par la collecte (meta.advice) : objets face aux adversaires précis,
+  // défense mesurée et seuil d'achats, gardés seulement s'ils ne coûtent pas de victoires.
+  const advice = nextModel.advice
+  if (advice?.counters === false) counterWeight = 0
+  const itemMin = advice?.minItem ?? NEXT_ITEM_MIN
   // Règles : défense prioritaire seulement si mesurée gagnante ; mesures : la partie telle quelle.
   const threat = ruleThreat(liveThreat, nextModel.defense)
   const unresolved: string[] = []
@@ -618,7 +623,7 @@ export function buildItemPlan(
   const fedFoe = threat.fed ?? threat.focus
   const defenseOf = (it: ItemInfo): { bonus: number; reason?: string } => {
     const gain = nextModel.defenseGain
-    if (!gain) return { bonus: 0 }
+    if (!gain || advice?.defense === false) return { bonus: 0 }
     const s = it.stats
     const mr = (s.FlatSpellBlockMod ?? 0) > 0
     const armor = (s.FlatArmorMod ?? 0) > 0
@@ -660,7 +665,7 @@ export function buildItemPlan(
     for (const c of avail) {
       const e = nextEstimate(nextStats, keyOf(c), have, contexts)
       // (l'objet possédé qu'on envisage de revendre garde son estimation, même rare.)
-      if (e && (e.games >= NEXT_ITEM_MIN || c.id === free?.id)) est.set(c.id, e)
+      if (e && (e.games >= itemMin || c.id === free?.id)) est.set(c.id, e)
     }
     const usable = avail.filter((c) => !est.get(c.id)?.excluded)
     const values = usable
