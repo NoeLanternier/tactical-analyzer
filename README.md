@@ -80,6 +80,7 @@ that hid it is turned off, and if a click is still lost, the app notices, resize
 ```
 npm ci
 npm run dev        # development
+npm test           # engine tests
 npm run build:win  # Windows installer (dist/)
 ```
 

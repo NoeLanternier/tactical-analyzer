@@ -25,6 +25,8 @@ export type ReviewStatus =
 
 export interface ReviewState {
   reports: GameReport[]
+  /** Toutes les parties enregistrées comptées (classées et normales), les plus récentes d'abord. */
+  facts: GameFacts[]
   /** Apprentissage : toutes tes parties analysées, classées et normales ensemble. */
   learning: Learning
   status: ReviewStatus
@@ -271,6 +273,7 @@ export function useReview(
 
   return {
     reports,
+    facts,
     learning,
     status,
     fresh,

@@ -153,6 +153,26 @@ export interface LiveKill {
   assisters: string[]
 }
 
+/**
+ * Événement de la partie autre qu'une élimination (API en jeu) : objectifs, multikills, ace,
+ * premier sang, tours et inhibiteurs. Noms : comme dans l'API (Riot ID sans le tag, en général).
+ */
+export interface LiveEvent {
+  t: number
+  /** DragonKill, BaronKill, HeraldKill, HordeKill, AtakhanKill, Multikill, Ace, FirstBlood,
+   * TurretKilled, InhibKilled. */
+  name: string
+  /** Auteur : tueur, auteur de l'ace (Acer) ou bénéficiaire du premier sang (Recipient). */
+  killer: string
+  assisters?: string[]
+  /** Objectif volé (dragon, Baron, Héraut…). */
+  stolen?: boolean
+  /** Multikill : 2 = double… 5 = penta. */
+  streak?: number
+  /** Ace : équipe qui l'a réussi (ORDER / CHAOS). */
+  team?: string
+}
+
 export interface LiveGameData {
   gameTime: number
   /** Mode du jeu (« CLASSIC »…) et carte, selon l'API en jeu. */
@@ -160,6 +180,8 @@ export interface LiveGameData {
   mapNumber?: number
   /** Éliminations de champions depuis le début de la partie. */
   kills?: LiveKill[]
+  /** Autres événements de la partie (objectifs, multikills…), depuis le début de la partie. */
+  events?: LiveEvent[]
   activePlayer: {
     riotId: string
     summonerName: string
@@ -167,6 +189,11 @@ export interface LiveGameData {
     level: number
     /** Statistiques actuelles du joueur (API en jeu), si disponibles. */
     stats?: { armor: number; magicResist: number; maxHealth: number }
+    /**
+     * Toutes les statistiques du joueur données par l'API en jeu (abilityPower, attackDamage,
+     * attackSpeed, moveSpeed, attackRange, critChance…), telles quelles.
+     */
+    champStats?: Record<string, number>
   } | null
   allPlayers: LivePlayer[]
 }
@@ -270,6 +297,15 @@ export interface GameJournal {
   items: [number, number, number, number][]
   /** [seconde, or en poche] du joueur local. */
   gold: [number, number][]
+  /** Noms du joueur local (Riot ID complet, sans le tag, nom d'invocateur), en minuscules. */
+  meNames?: string[]
+  /** Valeurs maximales des statistiques du joueur local pendant la partie (API en jeu), dont
+   * l'or en poche (currentGold). */
+  peak?: Record<string, number>
+  /** Périodes où le joueur local était mort : [premier relevé mort, dernier relevé mort] (s). */
+  dead?: [number, number][]
+  /** Événements de la partie (objectifs, multikills…), relevés par l'API en jeu. */
+  events?: LiveEvent[]
 }
 
 /**
@@ -341,6 +377,9 @@ export interface TactiqueApi {
   listReports: () => Promise<unknown[]>
   saveReport: (gameId: number, facts: unknown) => Promise<ActionResult>
   openReportsFolder: () => void
+  /** Quêtes (édition personnelle) : progression enregistrée, null si jamais activées. */
+  getQuestState: () => Promise<unknown>
+  saveQuestState: (state: unknown) => Promise<ActionResult>
   setOverlayMode: (expanded: boolean) => void
   /** Signe de vie du panneau (toutes les 5 secondes) avec son état ouvert / replié. */
   heartbeat: (expanded: boolean) => void

@@ -1,4 +1,10 @@
-import type { GameJournal, LiveGameData, LivePlayer, RawPostGame } from '../../../shared/types'
+import type {
+  GameJournal,
+  LiveEvent,
+  LiveGameData,
+  LivePlayer,
+  RawPostGame
+} from '../../../shared/types'
 import { getBuild, type Benchmark, type Catalog } from './catalog'
 import { baseItemId, type ChampInfo, type GameData, type ItemInfo } from './gameData'
 import { buildItemPlan, type ItemPlan } from './items'
@@ -8,6 +14,7 @@ import { tw } from './tuning'
 import { ROLES, defaultStart, roleFromPosition, type Lane, type Role } from './role'
 import { gameTypeOf, queueKind, queueName, riftGame, type GameType } from '../../../shared/queues'
 import { analyzeThreat } from './threat'
+import { zoneOf, type Zone } from './zones'
 import { SUMMONER_SPELLS } from '../data/spells'
 import { fmtNumber, fmtPct, getLang, gold, tr } from '../../../shared/i18n'
 
@@ -54,6 +61,55 @@ export interface FactPlayer {
   /** Sorts d'invocateur et clé de voûte (objets face aux sorts et runes adverses). */
   spells?: number[]
   keystone?: number
+  /**
+   * Statistiques détaillées de fin de partie (quêtes), présentes seulement si l'historique les
+   * donne : voir EXTRA_STATS.
+   */
+  x?: Partial<Record<ExtraStat, number>>
+}
+
+/**
+ * Statistiques détaillées de fin de partie gardées pour les quêtes : clé courte → champs de
+ * l'historique du client (format « V4 » du client, puis nom du format « V5 » s'il diffère).
+ */
+export const EXTRA_STATS = {
+  crit: ['largestCriticalStrike'],
+  x2: ['doubleKills'],
+  x3: ['tripleKills'],
+  x4: ['quadraKills'],
+  x5: ['pentaKills'],
+  multi: ['largestMultiKill'],
+  spree: ['largestKillingSpree'],
+  life: ['longestTimeSpentLiving'],
+  fb: ['firstBloodKill'],
+  fba: ['firstBloodAssist'],
+  tow: ['turretKills'],
+  towD: ['damageDealtToTurrets'],
+  objD: ['damageDealtToObjectives'],
+  inhib: ['inhibitorKills'],
+  dmgT: ['trueDamageDealtToChampions'],
+  dmg: ['totalDamageDealtToChampions'],
+  taken: ['totalDamageTaken'],
+  mitig: ['damageSelfMitigated'],
+  wk: ['wardsKilled'],
+  ejcs: ['neutralMinionsKilledEnemyJungle', 'totalEnemyJungleMinionsKilled'],
+  spent: ['goldSpent'],
+  healed: ['totalUnitsHealed'],
+  ccT: ['totalTimeCrowdControlDealt', 'totalTimeCCDealt']
+} as const
+export type ExtraStat = keyof typeof EXTRA_STATS
+
+/** Données relevées par l'app pendant la partie (API en jeu), pour les quêtes. */
+export interface LiveExtras {
+  /** Premier et dernier relevé (s). */
+  from: number
+  to: number
+  /** Valeurs maximales des statistiques du joueur (abilityPower, moveSpeed…, currentGold). */
+  peak: Record<string, number>
+  /** Périodes où le joueur était mort (s). */
+  dead: [number, number][]
+  /** Événements : [seconde, type, 1 = le joueur, 2 = assistance, 0 = autre, volé (0/1), série]. */
+  ev: [number, string, number, number, number][]
 }
 
 export type MonsterKind = 'dragon' | 'elder' | 'grubs' | 'herald' | 'baron' | 'atakhan'
@@ -88,6 +144,15 @@ export interface GameFacts {
   gold?: [number, number][]
   /** Nombre de balises de contrôle connu de façon fiable (journal de partie). */
   controlWardsKnown?: boolean
+  /** Position de la victime de chaque élimination, dans l'ordre de kills : [x, y]. */
+  killPos?: [number, number][]
+  /** Bâtiments détruits : [seconde, tueur (0 : sbires), équipe du bâtiment, 'tower' | 'inhib',
+   * assistants]. */
+  buildings?: [number, number, number, 'tower' | 'inhib', number[]][]
+  /** Position du joueur local à chaque minute : [x, y]. */
+  path?: [number, number][]
+  /** Relevés de l'app pendant la partie (statistiques maximales, morts, événements). */
+  live?: LiveExtras
 }
 
 /** Retrouve l'identifiant numérique d'un champion de l'API en jeu. */
@@ -105,16 +170,6 @@ function participantRole(p: any): Role | null {
   if (lane === 'BOTTOM' || lane === 'BOT')
     return role === 'DUO_SUPPORT' ? 'support' : role === 'DUO_CARRY' ? 'bot' : null
   return roleFromPosition(lane)
-}
-
-/** Zone de la carte : voie du haut, du milieu, du bas, jungle (null : base). */
-type Zone = 'top' | 'mid' | 'bot' | 'jungle'
-export function zoneOf(x: number, y: number): Zone | null {
-  if (x + y < 5200 || x + y > 24400) return null
-  if (x < 2600 || y > 12400) return 'top'
-  if (y < 2600 || x > 12400) return 'bot'
-  if (Math.abs(x - y) < 1700) return 'mid'
-  return 'jungle'
 }
 
 /**
@@ -181,6 +236,21 @@ export function assignRoles(
     }
     if (missing().length === 1 && unknown().length === 1) take(unknown()[0], missing()[0])
   }
+}
+
+/** Statistiques détaillées présentes dans l'historique (les absentes restent inconnues). */
+function extraStats(s: any): { x?: FactPlayer['x'] } {
+  const x: NonNullable<FactPlayer['x']> = {}
+  for (const [key, fields] of Object.entries(EXTRA_STATS) as [ExtraStat, readonly string[]][]) {
+    for (const f of fields) {
+      const v = s?.[f]
+      if (typeof v === 'number' && Number.isFinite(v)) x[key] = v
+      else if (typeof v === 'boolean') x[key] = v ? 1 : 0
+      else continue
+      break
+    }
+  }
+  return Object.keys(x).length ? { x } : {}
 }
 
 /** Convertit les données du client. Renvoie un motif si la partie ne peut pas être analysée. */
@@ -267,7 +337,8 @@ export function normalizeGame(
       ...(() => {
         const ks = num(s.perk0) || num(p.perks?.styles?.[0]?.selections?.[0]?.perk)
         return ks > 0 ? { keystone: ks } : {}
-      })()
+      })(),
+      ...extraStats(s)
     }
   })
   // Poste de chaque joueur : indication de l'historique pour l'instant ; recalculé plus bas avec
@@ -318,9 +389,14 @@ export function normalizeGame(
       : []
   const teamOf = new Map(players.map((p) => [p.pid, p.team]))
   const zones = new Map<number, Record<Zone, number>>()
+  const killPos: [number, number][] = []
+  const buildings: NonNullable<GameFacts['buildings']> = []
+  const path: [number, number][] = []
   for (const f of frames) {
     const pf = f?.participantFrames ?? {}
     const ts = num(f?.timestamp)
+    const mine = pf[String(me)]?.position
+    if (mine) path.push([num(mine.x), num(mine.y)])
     if (ts >= 110_000 && ts <= 610_000)
       for (const p of players) {
         const pos = pf[String(p.pid)]?.position
@@ -362,7 +438,20 @@ export function normalizeGame(
             num(e.victimId),
             Array.isArray(e.assistingParticipantIds) ? e.assistingParticipantIds.map(num) : []
           ])
+          killPos.push(e.position ? [num(e.position.x), num(e.position.y)] : [-1, -1])
           break
+        case 'BUILDING_KILL': {
+          const kind = String(e.buildingType ?? '')
+          if (kind === 'TOWER_BUILDING' || kind === 'INHIBITOR_BUILDING')
+            buildings.push([
+              t,
+              num(e.killerId),
+              num(e.teamId),
+              kind === 'TOWER_BUILDING' ? 'tower' : 'inhib',
+              Array.isArray(e.assistingParticipantIds) ? e.assistingParticipantIds.map(num) : []
+            ])
+          break
+        }
         case 'ELITE_MONSTER_KILL': {
           const type = String(e.monsterType ?? '')
           const sub = String(e.monsterSubType ?? '')
@@ -389,6 +478,9 @@ export function normalizeGame(
     }
   }
   if (facts.items.length) facts.itemSource = 'timeline'
+  if (killPos.some(([x]) => x >= 0)) facts.killPos = killPos
+  if (buildings.length) facts.buildings = buildings
+  if (path.length) facts.path = path
   const fixed = new Map<number, Lane>()
   if (raw.journal && resolveChamp) attachJournal(facts, raw.journal, resolveChamp, fixed)
   if (myRole) fixed.set(me, myRole)
@@ -430,6 +522,9 @@ export function attachJournal(
       const r = roleFromPosition(p.position)
       if (r && pidOf[i] > 0) positions.set(pidOf[i], r)
     })
+  // Relevés pour les quêtes (même si la partie n'a pas été suivie depuis le début).
+  const extras = liveExtras(j)
+  if (extras) facts.live = extras
   // Achats : seulement si la partie a été suivie (presque) en entier.
   if (j.from > 150 || j.lastTime < facts.duration * 0.8) return false
   const items = dropTransientSwaps(
@@ -450,6 +545,34 @@ export function attachJournal(
   ).length
   facts.controlWardsKnown = true
   return true
+}
+
+/** Relevés du journal pour les quêtes, rapportés au joueur local. */
+export function liveExtras(j: GameJournal): LiveExtras | null {
+  if (!j.peak && !j.dead && !j.events) return null
+  const names = new Set((j.meNames ?? []).map((n) => n.toLowerCase()))
+  const meTeam = j.me >= 0 ? j.players[j.me]?.team : undefined
+  const who = (e: LiveEvent): number => {
+    if (e.name === 'Ace') return e.team && e.team === meTeam ? 2 : 0
+    if (names.has(e.killer.toLowerCase())) return 1
+    return (e.assisters ?? []).some((a) => names.has(a.toLowerCase())) ? 2 : 0
+  }
+  return {
+    from: j.from,
+    to: j.lastTime,
+    peak: { ...(j.peak ?? {}) },
+    dead: (j.dead ?? []).map(([a, b]) => [a, b] as [number, number]),
+    ev: (j.events ?? []).map(
+      (e) =>
+        [Math.round(e.t), e.name, who(e), e.stolen ? 1 : 0, e.streak ?? 0] as [
+          number,
+          string,
+          number,
+          number,
+          number
+        ]
+    )
+  }
 }
 
 /** Délai maximal entre un changement d'inventaire et son retour exact à l'état précédent. */
@@ -1828,3 +1951,4 @@ export function tipFor(id: string, bench: Benchmark, role: Role = 'jungle'): str
 
 /** Identifiant de l'objet balise de contrôle (pour les rappels en partie). */
 export const CONTROL_WARD_ID = CONTROL_WARD
+export { zoneOf }

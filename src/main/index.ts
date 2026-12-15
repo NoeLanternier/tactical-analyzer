@@ -22,6 +22,7 @@ import {
   setUpdateToken
 } from './updater'
 import { listReports, reportsDir, saveReport } from './reports'
+import { loadQuestState, saveQuestState } from './quests'
 import * as fs from 'fs'
 import { JournalRecorder } from './journal'
 import { langFromLocale, setLang, tr, type Lang } from '../shared/i18n'
@@ -411,6 +412,8 @@ function registerIpc(): void {
   ipcMain.handle('save-report', (_e, gameId: number, facts: unknown) =>
     saveReport(Number(gameId), facts)
   )
+  ipcMain.handle('get-quest-state', () => loadQuestState())
+  ipcMain.handle('save-quest-state', (_e, state: unknown) => saveQuestState(state))
   ipcMain.on('open-reports-folder', () => {
     const dir = reportsDir()
     fs.mkdirSync(dir, { recursive: true })

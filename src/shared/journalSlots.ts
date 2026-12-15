@@ -46,3 +46,17 @@ export function slotsOf(
   })
   return out
 }
+
+/**
+ * Noms sous lesquels un joueur apparaît dans les événements de l'API en jeu (Riot ID complet ou
+ * sans le tag, nom d'invocateur), en minuscules.
+ */
+export function liveNames(p: { riotId: string; summonerName: string }): string[] {
+  const out = new Set<string>()
+  for (const n of [p.riotId, p.summonerName]) {
+    if (!n) continue
+    out.add(n.toLowerCase())
+    out.add(n.split('#')[0].toLowerCase())
+  }
+  return [...out]
+}

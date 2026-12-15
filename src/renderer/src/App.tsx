@@ -9,6 +9,7 @@ import {
   PinOff,
   Settings,
   Swords,
+  Trophy,
   X,
   Zap
 } from 'lucide-react'
@@ -17,14 +18,46 @@ import { BuildTab } from './components/BuildTab'
 import { AnalysisTab } from './components/AnalysisTab'
 import { SettingsTab } from './components/SettingsTab'
 import { ReviewTab } from './components/ReviewTab'
+import { QuestsTab } from './components/QuestsTab'
+import { useQuests, type QuestsState } from './hooks/useQuests'
 import { itemIcon } from './engine/gameData'
 import { tr } from '../../shared/i18n'
 import { RIOT_COMPLIANT } from '../../shared/edition'
 
-type Tab = 'build' | 'analyse' | 'review' | 'settings'
+type Tab = 'build' | 'analyse' | 'review' | 'quests' | 'settings'
+
+/** Annonces des quêtes (réussites, objectifs atteints en partie). */
+function QuestToasts({ q, max }: { q: QuestsState; max: number }): ReactElement | null {
+  if (!q.toasts.length) return null
+  return (
+    <div className="flex flex-col gap-1">
+      {q.toasts.slice(0, max).map((x) => (
+        <button
+          key={x.id}
+          onClick={() => q.dismissToast(x.id)}
+          className="flex w-full items-center gap-2 rounded-lg border border-gold/50 bg-[#0a0d14]/95 px-2 py-1.5 text-left shadow-lg"
+        >
+          <Trophy
+            size={18}
+            className="shrink-0 text-gold drop-shadow-[0_0_6px_rgba(200,170,110,0.6)]"
+          />
+          <span className="min-w-0 flex-1 leading-tight">
+            <span className="block truncate text-[11px] font-semibold text-gold">{x.title}</span>
+            <span className="block truncate text-[10px] text-slate-300">{x.text}</span>
+          </span>
+          {x.xp ? (
+            <span className="shrink-0 text-[10px] font-semibold text-gold">+{x.xp} XP</span>
+          ) : null}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 export default function App(): ReactElement {
   const t = useTactique()
+  // Quêtes : édition personnelle seulement (le hook ne fait rien dans l'édition publique).
+  const quests = useQuests(t)
   const [hovered, setHovered] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [tab, setTab] = useState<Tab>('build')
@@ -138,6 +171,14 @@ export default function App(): ReactElement {
             />
           )}
         </div>
+        {/* Annonce des quêtes, sous l'alerte d'achat. */}
+        {quests.toasts.length > 0 && (
+          <div
+            className={`absolute top-1/2 w-[300px] ${t.purchase ? 'translate-y-6' : '-translate-y-1/2'} ${side === 'left' ? 'left-14' : 'right-14'}`}
+          >
+            <QuestToasts q={quests} max={1} />
+          </div>
+        )}
         {/* Alerte d'achat visible panneau replié : l'objet à acheter maintenant. */}
         {t.purchase && t.gd && (
           <div
@@ -173,6 +214,9 @@ export default function App(): ReactElement {
     { id: 'build', label: 'Build', icon: <Swords size={13} /> },
     { id: 'analyse', label: tr('Analyse', 'Analysis'), icon: <Gauge size={13} /> },
     { id: 'review', label: tr('Bilan', 'Review'), icon: <ClipboardCheck size={13} /> },
+    ...(quests.available
+      ? [{ id: 'quests' as const, label: tr('Quêtes', 'Quests'), icon: <Trophy size={13} /> }]
+      : []),
     { id: 'settings', label: tr('Réglages', 'Settings'), icon: <Settings size={13} /> }
   ]
 
@@ -227,6 +271,9 @@ export default function App(): ReactElement {
               {x.id === 'review' && t.review.fresh && (
                 <span className="h-1.5 w-1.5 rounded-full bg-gold" />
               )}
+              {x.id === 'quests' && quests.offers && !quests.contract && (
+                <span className="h-1.5 w-1.5 rounded-full bg-gold" />
+              )}
             </button>
           ))}
         </nav>
@@ -261,7 +308,13 @@ export default function App(): ReactElement {
           )}
           {t.gd && t.supported && tab === 'build' && <BuildTab t={t} />}
           {t.gd && t.supported && tab === 'analyse' && <AnalysisTab t={t} />}
+          {quests.toasts.length > 0 && (
+            <div className="mb-2">
+              <QuestToasts q={quests} max={2} />
+            </div>
+          )}
           {t.gd && tab === 'review' && <ReviewTab t={t} />}
+          {quests.available && tab === 'quests' && <QuestsTab t={t} q={quests} />}
           {tab === 'settings' && <SettingsTab t={t} />}
         </main>
       </div>

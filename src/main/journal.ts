@@ -3,7 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import type { GameJournal, LiveGameData } from '../shared/types'
 import { debugLog } from './logger'
-import { playerKey, slotsOf } from '../shared/journalSlots'
+import { liveNames, playerKey, slotsOf } from '../shared/journalSlots'
 
 // Journal de partie : l'historique du client ne contient ni les achats d'objets ni les balises de
 // contrôle. On les relève donc nous-mêmes pendant la partie avec l'API en jeu (inventaire de chaque
@@ -22,6 +22,8 @@ export class JournalRecorder {
   /** Clé de chaque joueur (Riot ID) → place dans le journal. */
   private slots = new Map<string, number>()
   private last: GameJournal | null = null
+  /** Le joueur local était mort au relevé précédent. */
+  private deadOpen = false
 
   constructor() {
     try {
@@ -81,7 +83,37 @@ export class JournalRecorder {
     const lastGold = cur.gold[cur.gold.length - 1]
     if (typeof gold === 'number' && (!lastGold || t - lastGold[0] >= GOLD_EVERY))
       cur.gold.push([t, Math.round(gold)])
+    this.trackMe(d, t, places)
     cur.lastTime = t
+  }
+
+  /**
+   * Quêtes : statistiques maximales du joueur local, périodes où il est mort et événements de la
+   * partie (objectifs, multikills…).
+   */
+  private trackMe(d: LiveGameData, t: number, places: number[]): void {
+    const cur = this.current!
+    const peak = (cur.peak ??= {})
+    const stats = d.activePlayer?.champStats
+    if (stats)
+      for (const [k, v] of Object.entries(stats))
+        if (Number.isFinite(v) && (peak[k] === undefined || v > peak[k])) peak[k] = v
+    const gold = d.activePlayer?.currentGold
+    if (typeof gold === 'number' && (peak.currentGold === undefined || gold > peak.currentGold))
+      peak.currentGold = Math.round(gold)
+    const meAt = d.allPlayers.findIndex((_, i) => places[i] === cur.me && cur.me >= 0)
+    const me = meAt >= 0 ? d.allPlayers[meAt] : null
+    if (me) {
+      if (!cur.meNames?.length) cur.meNames = liveNames(me)
+      const dead = (cur.dead ??= [])
+      const lastDead = dead[dead.length - 1]
+      if (me.isDead) {
+        if (this.deadOpen && lastDead) lastDead[1] = t
+        else dead.push([t, t])
+        this.deadOpen = true
+      } else this.deadOpen = false
+    }
+    if (d.events) cur.events = d.events
   }
 
   private start(d: LiveGameData, t: number): void {
@@ -106,6 +138,7 @@ export class JournalRecorder {
       gold: []
     }
     this.counts = []
+    this.deadOpen = false
     this.slots = new Map(d.allPlayers.map((p, i) => [playerKey(p), i]))
   }
 

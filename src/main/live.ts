@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events'
 import * as https from 'https'
-import type { LiveGameData, LivePlayer } from '../shared/types'
+import type { LiveEvent, LiveGameData, LivePlayer } from '../shared/types'
 import { RIOT_ROOT_CERT } from './riotCert'
 import { debugLog } from './logger'
 
@@ -53,6 +53,19 @@ async function fetchAllGameData(): Promise<any> {
   }
 }
 
+const LIVE_EVENTS = new Set([
+  'DragonKill',
+  'BaronKill',
+  'HeraldKill',
+  'HordeKill',
+  'AtakhanKill',
+  'Multikill',
+  'Ace',
+  'FirstBlood',
+  'TurretKilled',
+  'InhibKilled'
+])
+
 function normalize(raw: any): LiveGameData | null {
   if (!raw || !Array.isArray(raw.allPlayers)) return null
   const ap = raw.activePlayer
@@ -101,11 +114,31 @@ function normalize(raw: any): LiveGameData | null {
       victim: String(e.VictimName ?? ''),
       assisters: Array.isArray(e.Assisters) ? e.Assisters.map(String) : []
     }))
+  // Autres événements utiles (objectifs, multikills, ace, premier sang, tours, inhibiteurs).
+  const other: LiveEvent[] = events
+    .filter((e) => typeof e?.EventName === 'string' && LIVE_EVENTS.has(e.EventName))
+    .map((e) => ({
+      t: Number(e.EventTime ?? 0),
+      name: String(e.EventName),
+      killer: String(e.KillerName ?? e.Acer ?? e.Recipient ?? ''),
+      ...(Array.isArray(e.Assisters) && e.Assisters.length
+        ? { assisters: e.Assisters.map(String) }
+        : {}),
+      ...(e.Stolen !== undefined ? { stolen: String(e.Stolen).toLowerCase() === 'true' } : {}),
+      ...(Number(e.KillStreak) > 0 ? { streak: Number(e.KillStreak) } : {}),
+      ...(e.AcingTeam ? { team: String(e.AcingTeam) } : {})
+    }))
+  // Statistiques du joueur actif : toutes les valeurs numériques (pour les quêtes).
+  const champStats: Record<string, number> = {}
+  if (ap?.championStats && typeof ap.championStats === 'object')
+    for (const [k, v] of Object.entries(ap.championStats))
+      if (typeof v === 'number' && Number.isFinite(v)) champStats[k] = v
   return {
     gameTime: Number(raw.gameData?.gameTime ?? 0),
     gameMode: String(raw.gameData?.gameMode ?? ''),
     mapNumber: Number(raw.gameData?.mapNumber ?? 0) || 0,
     kills,
+    events: other,
     // En mode spectateur, il n'y a pas de joueur actif.
     activePlayer:
       ap && (ap.riotId || ap.summonerName)
@@ -125,7 +158,8 @@ function normalize(raw: any): LiveGameData | null {
                     maxHealth: Number(ap.championStats.maxHealth ?? 0)
                   }
                 }
-              : {})
+              : {}),
+            ...(Object.keys(champStats).length ? { champStats } : {})
           }
         : null,
     allPlayers: players
