@@ -144,3 +144,65 @@ export function objectiveLines(q: Quest, data?: QuestData | null): string[] {
   if (scope) lines.push(scope)
   return lines
 }
+
+// --- Journal : comment une réussite a été obtenue ------------------------------------------------
+
+/** Nom d'une clé de voûte. */
+export function runeName(id: number): string {
+  return RUNES[id] ? t(RUNES[id]) : `#${id}`
+}
+
+const MULTI: Txt[] = [
+  ['aucun', 'none'],
+  ['simple', 'single'],
+  ['doublé', 'double'],
+  ['triplé', 'triple'],
+  ['quadruplé', 'quadra'],
+  ['pentakill', 'pentakill']
+]
+
+/** Valeur obtenue pour une condition : « Éliminations : 12 (≥ 10) », « Victoire ». */
+export function checkText([m, op, v]: Cond, value: number | null): string {
+  const def = METRICS[m]
+  if (!def || value === null)
+    return `${condText([m, op, v])} — ${tr('valeur inconnue', 'unknown value')}`
+  if (def.flag) return condText([m, '=', value >= 1 ? 1 : 0])
+  if (isIdMetric(m)) return `${t([def.fr, def.en])} : ${runeName(value)}`
+  const label = t([def.fr, def.en]).replace(/ \(.*\)$/, '')
+  const shown = Math.round(value * 10) / 10
+  const got =
+    m === 'multi' ? `${t(MULTI[Math.max(0, Math.min(5, Math.round(value)))])}` : fmtValue(m, shown)
+  const sym = op === '>=' ? '≥' : op === '<=' ? '≤' : op === '=' ? '=' : '≠'
+  const goal = m === 'multi' ? t(MULTI[Math.max(0, Math.min(5, v))]) : fmtValue(m, v)
+  return `${label} : ${got} (${tr('objectif', 'goal')} ${sym} ${goal})`
+}
+
+/** Condition remplie par la valeur obtenue ? */
+export function checkOk([, op, v]: Cond, value: number | null): boolean | null {
+  if (value === null) return null
+  return op === '>='
+    ? value >= v - 1e-9
+    : op === '<='
+      ? value <= v + 1e-9
+      : op === '='
+        ? value === v
+        : value !== v
+}
+
+/** Nom d'un élément différent (champion, classe, poste, clé de voûte). */
+export function keyName(
+  of: 'champ' | 'tag' | 'role' | 'ks',
+  key: string,
+  data?: QuestData | null
+): string {
+  switch (of) {
+    case 'champ':
+      return data?.champ(Number(key))?.name ?? `#${key}`
+    case 'tag':
+      return className(key)
+    case 'role':
+      return roleLabel(key as Parameters<typeof roleLabel>[0])
+    case 'ks':
+      return runeName(Number(key))
+  }
+}

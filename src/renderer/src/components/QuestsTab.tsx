@@ -8,13 +8,10 @@ import {
   Circle,
   Compass,
   Crosshair,
-  Crown,
-  Dices,
   Eye,
   Flame,
   Grid3x3,
   HandHeart,
-  Handshake,
   HeartPulse,
   Hourglass,
   Library,
@@ -32,9 +29,7 @@ import {
   Sprout,
   Star,
   Swords,
-  Target,
   Trees,
-  Trophy,
   Wheat,
   X
 } from 'lucide-react'
@@ -48,6 +43,7 @@ import type { LiveCond } from '../quests/live'
 import { className, condText, fmtValue, objectiveLines, t as txt } from '../quests/text'
 import { TIER_NAME, TIER_XP, type PlaylistId, type Quest, type Tier } from '../quests/types'
 import { Card, Chip, Toggle } from './ui'
+import { FeedIcon, ProofView, QuestLog } from './QuestLog'
 
 // Onglet Quêtes (édition personnelle) : progression, quêtes du jour et de la semaine, bingo,
 // contrats en sélection, némésis, playlists et profil.
@@ -124,7 +120,7 @@ const btn =
   'rounded bg-white/10 px-2 py-1 text-[11px] text-slate-200 hover:bg-white/20 disabled:opacity-40'
 
 export function QuestsTab({ t, q }: { t: TactiqueState; q: QuestsState }): ReactElement {
-  const [view, setView] = useState<'today' | 'playlists' | 'profile'>('today')
+  const [view, setView] = useState<'today' | 'playlists' | 'journal' | 'profile'>('today')
   if (q.loading || !t.gd)
     return (
       <div className="flex flex-1 items-center justify-center">
@@ -155,6 +151,7 @@ export function QuestsTab({ t, q }: { t: TactiqueState; q: QuestsState }): React
   const views: { id: typeof view; label: string }[] = [
     { id: 'today', label: tr('Aujourd’hui', 'Today') },
     { id: 'playlists', label: tr('Playlists', 'Playlists') },
+    { id: 'journal', label: tr('Journal', 'Log') },
     { id: 'profile', label: tr('Profil', 'Profile') }
   ]
   return (
@@ -171,8 +168,9 @@ export function QuestsTab({ t, q }: { t: TactiqueState; q: QuestsState }): React
           </button>
         ))}
       </div>
-      {view === 'today' && <Today t={t} q={q} />}
+      {view === 'today' && <Today t={t} q={q} openLog={() => setView('journal')} />}
       {view === 'playlists' && <Playlists t={t} q={q} />}
+      {view === 'journal' && <QuestLog t={t} q={q} />}
       {view === 'profile' && <Profile q={q} />}
     </div>
   )
@@ -284,7 +282,15 @@ function LevelHeader({ q }: { q: QuestsState }): ReactElement {
 
 // --- Aujourd'hui -------------------------------------------------------------------------------
 
-function Today({ t, q }: { t: TactiqueState; q: QuestsState }): ReactElement {
+function Today({
+  t,
+  q,
+  openLog
+}: {
+  t: TactiqueState
+  q: QuestsState
+  openLog: () => void
+}): ReactElement {
   const b = q.board!
   return (
     <>
@@ -365,7 +371,7 @@ function Today({ t, q }: { t: TactiqueState; q: QuestsState }): ReactElement {
       <Week t={t} q={q} />
       <Nemesis t={t} q={q} />
       <Bingo q={q} />
-      <Feed q={q} />
+      <Feed q={q} openLog={openLog} />
     </>
   )
 }
@@ -657,30 +663,31 @@ function Bingo({ q }: { q: QuestsState }): ReactElement | null {
   )
 }
 
-function Feed({ q }: { q: QuestsState }): ReactElement | null {
+function Feed({ q, openLog }: { q: QuestsState; openLog: () => void }): ReactElement | null {
   const items = q.board!.feed.slice(0, 8)
   if (!items.length) return null
   return (
-    <Card title={tr('Dernières réussites', 'Latest achievements')}>
+    <Card
+      title={tr('Dernières réussites', 'Latest achievements')}
+      right={
+        <button onClick={openLog} className="text-[10px] text-lolblue hover:underline">
+          {tr('Tout le journal', 'Full log')}
+        </button>
+      }
+    >
       <div className="flex flex-col gap-1">
         {items.map((f) => (
-          <div key={f.key} className="flex items-center justify-between gap-2 text-[11px]">
+          <button
+            key={f.key}
+            onClick={openLog}
+            className="flex items-center justify-between gap-2 text-left text-[11px] hover:text-slate-100"
+          >
             <span className="flex min-w-0 items-center gap-1.5 truncate text-slate-300">
-              {f.kind === 'level' ? (
-                <Crown size={11} className="text-gold" />
-              ) : f.kind === 'contract' ? (
-                <Handshake size={11} className="text-lolblue" />
-              ) : f.kind === 'nemesis' ? (
-                <Target size={11} className="text-red-400" />
-              ) : f.kind === 'bingo' ? (
-                <Dices size={11} className="text-violet-300" />
-              ) : (
-                <Trophy size={11} className="text-gold/80" />
-              )}
+              <FeedIcon kind={f.kind} size={11} />
               <span className="truncate">{txt(f.name)}</span>
             </span>
             {f.xp > 0 && <span className="shrink-0 text-[10px] text-gold">+{f.xp}</span>}
-          </div>
+          </button>
         ))}
       </div>
     </Card>
@@ -939,13 +946,49 @@ function QuestCard({
           </span>
         </div>
       )}
-      {p.done && p.at && (
-        <p className="mt-1 text-[9px] text-emerald-300/80">
-          {tr('Réussie le', 'Completed on')}{' '}
-          {new Date(p.at).toLocaleDateString(tr('fr-FR', 'en-US'))}
-        </p>
-      )}
+      {p.done && p.at && <DoneLine t={t} q={q} quest={quest} at={p.at} />}
     </section>
+  )
+}
+
+/** Quête réussie : quand, et comment (détails repliés). */
+function DoneLine({
+  t,
+  q,
+  quest,
+  at
+}: {
+  t: TactiqueState
+  q: QuestsState
+  quest: Quest
+  at: number
+}): ReactElement {
+  const [open, setOpen] = useState(false)
+  const item = q.board!.feed.find((f) => f.key === `q:${quest.id}`)
+  const when = new Date(at)
+  return (
+    <div className="mt-1">
+      <button
+        onClick={() => setOpen(!open)}
+        className="flex items-center gap-1 text-[9px] text-emerald-300/80 hover:text-emerald-200"
+      >
+        {tr('Réussie le', 'Completed on')} {when.toLocaleDateString(tr('fr-FR', 'en-US'))}{' '}
+        {tr('à', 'at')}{' '}
+        {when.toLocaleTimeString(tr('fr-FR', 'en-US'), {
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23'
+        })}
+        <span className="text-lolblue">
+          · {open ? tr('masquer', 'hide') : tr('comment ?', 'how?')}
+        </span>
+      </button>
+      {open && (
+        <div className="mt-1">
+          <ProofView t={t} q={q} proof={item?.proof} />
+        </div>
+      )}
+    </div>
   )
 }
 

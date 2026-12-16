@@ -216,7 +216,76 @@ export interface LedgerItem {
   name: Txt
   xp: number
   quest?: string
+  proof?: Proof
 }
+
+/** Résumé d'une partie qui prouve une réussite (gardé dans le journal des quêtes). */
+export interface ProofGame {
+  id: number
+  /** Heure du lancement de la partie (ms). */
+  at: number
+  champ: number
+  role: Role | null
+  win: boolean
+  k: number
+  d: number
+  a: number
+  /** Durée (min). */
+  min: number
+  queue: number
+}
+
+/** Comment une réussite a été obtenue : la partie, les valeurs atteintes, les parties comptées. */
+export interface Proof {
+  /** Partie qui a terminé la quête. */
+  game?: ProofGame
+  /** Chaque condition et la valeur obtenue dans cette partie (null : inconnue). */
+  checks?: [Cond, number | null][]
+  /** Parties qui ont compté (série, même jour, champions différents…), les plus récentes. */
+  games?: ProofGame[]
+  /** Nombre de parties qui ont compté, quand elles ne sont pas toutes listées. */
+  count?: number
+  /** Total atteint et cible (totaux, nombre de parties…), et mesure du total. */
+  total?: [number, number]
+  metric?: string
+  /** Champions, classes, postes ou clés de voûte différents obtenus. */
+  keys?: string[]
+  of?: 'champ' | 'tag' | 'role' | 'ks'
+  /** Quêtes de playlist réussies qui ont compté. */
+  quests?: string[]
+  /** Quêtes du jour (journée parfaite, quête de la semaine). */
+  names?: Txt[]
+  /** Cases de la ligne de bingo. */
+  cells?: Cond[][]
+  /** Némésis vaincue : champion et nombre de fois où tu l'as éliminé. */
+  foe?: [number, number]
+  /** Précision (classe imposée, nature du contrat…). */
+  note?: Txt
+}
+
+/** Résumé d'une partie pour le journal. */
+export function proofGame(g: GameEntry): ProofGame {
+  return {
+    id: g.f.gameId,
+    at: g.at,
+    champ: g.champ,
+    role: g.role,
+    win: g.m.win === 1,
+    k: g.m.k ?? 0,
+    d: g.m.d ?? 0,
+    a: g.m.a ?? 0,
+    min: Math.round(g.m.dur ?? 0),
+    queue: g.f.queueId
+  }
+}
+
+/** Valeur obtenue pour chaque condition. */
+export function checksOf(conds: Cond[], m: Metrics): [Cond, number | null][] {
+  return conds.map((c) => [c, m[c[0]] ?? (/^it\d+$/.test(c[0]) ? 0 : null)])
+}
+
+/** Les dernières parties seulement (le journal reste léger). */
+const lastGames = (list: GameEntry[], n = 10): ProofGame[] => list.slice(-n).map(proofGame)
 
 export function newState(now: number): QuestState {
   return {
@@ -735,6 +804,8 @@ export interface DailyStatus {
   cur: number
   target: number
   best: number
+  /** Parties du jour qui remplissent la quête. */
+  hits: GameEntry[]
 }
 
 export interface WeeklyStatus {
@@ -743,6 +814,10 @@ export interface WeeklyStatus {
   at?: number
   cur: number
   target: number
+  /** Avancement après chaque partie qui a compté : [heure de la partie, valeur]. */
+  steps: [number, number][]
+  /** Comment elle a été réussie. */
+  proof?: Proof
 }
 
 export interface BingoCell {
@@ -774,6 +849,30 @@ export interface FeedItem {
   name: Txt
   xp: number
   quest?: string
+  proof?: Proof
+}
+
+/**
+ * Ce qui a bougé dans une partie sans être terminé (pour le bilan de la partie) : quête qui
+ * avance, série cassée, meilleur essai, case de bingo, contrat raté, nouvelle némésis.
+ */
+export interface GameQuestEvent {
+  kind: 'progress' | 'reset' | 'near' | 'cell' | 'contract' | 'nemesis'
+  source: 'quest' | 'daily' | 'weekly' | 'bingo' | 'contract' | 'nemesis'
+  name: Txt
+  quest?: string
+  /** Avancement avant et après la partie, et cible. */
+  from?: number
+  to?: number
+  target?: number
+  /** Mesure d'un total. */
+  metric?: string
+  /** Meilleur essai (0 à 1). */
+  frac?: number
+  /** Case de bingo cochée. */
+  cells?: Cond[][]
+  /** Nouvelle némésis : champion. */
+  foe?: number
 }
 
 export interface TitleInfo {
@@ -814,6 +913,10 @@ export interface QuestBoard {
   feed: FeedItem[]
   /** Réussites pas encore acquises dans l'état (à annoncer, puis à enregistrer). */
   fresh: FeedItem[]
+  /** Réussites acquises à compléter avec leurs détails (sans annonce). */
+  backfill: FeedItem[]
+  /** Ce qui a avancé dans chaque partie (clé : heure de lancement de la partie). */
+  byGame: Map<number, GameQuestEvent[]>
   games: number
 }
 
@@ -885,41 +988,52 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
   const games = all.filter((g) => g.at >= state.activatedAt)
   const feed: FeedItem[] = []
   const progress = new Map<string, QuestProgress>()
+  const byGame = new Map<number, GameQuestEvent[]>()
+  const log = (at: number, ev: GameQuestEvent): void => {
+    const list = byGame.get(at)
+    if (list) list.push(ev)
+    else byGame.set(at, [ev])
+  }
 
   // 1. Quêtes des playlists, partie par partie.
+  // Chaque quête est recalculée sur les parties enregistrées (pour retrouver comment elle a été
+  // réussie) ; celles des parties effacées restent acquises par le journal enregistré.
   interface Acc {
-    count: number
-    streak: number
     sum: number
-    set: Set<string>
-    days: Map<string, number>
+    /** Parties qui remplissent la quête (dans l'ordre). */
+    hits: GameEntry[]
+    /** Série en cours. */
+    run: GameEntry[]
+    days: Map<string, GameEntry[]>
+    set: Map<string, GameEntry>
   }
   const acc = new Map<string, Acc>()
   const ledger = state.ledger ?? {}
   for (const q of QUESTS) {
-    const kept = ledger[`q:${q.id}`]
     const target = targetOf(q)
-    progress.set(
-      q.id,
-      kept
-        ? {
-            quest: q,
-            done: true,
-            at: kept.at,
-            cur: target,
-            target,
-            best: 1,
-            tries: 0,
-            locked: false
-          }
-        : { quest: q, done: false, cur: 0, target, best: 0, tries: 0, locked: !!q.after }
-    )
-    acc.set(q.id, { count: 0, streak: 0, sum: 0, set: new Set(), days: new Map() })
+    progress.set(q.id, {
+      quest: q,
+      done: false,
+      cur: 0,
+      target,
+      best: 0,
+      tries: 0,
+      locked: !!q.after
+    })
+    acc.set(q.id, { sum: 0, hits: [], run: [], days: new Map(), set: new Map() })
   }
-  const doneIn = (pl: PlaylistId, upTo: number): number =>
-    QUESTS.filter((q) => q.pl === pl && progress.get(q.id)!.done && progress.get(q.id)!.at! <= upTo)
-      .length
-  const complete = (p: QuestProgress, g: GameEntry): void => {
+  /** Heure de réussite : recalculée, sinon gardée dans le journal. */
+  const doneAt = (id: string): number | undefined => {
+    const p = progress.get(id)
+    return p?.done ? p.at : ledger[`q:${id}`]?.at
+  }
+  const doneIn = (pl: PlaylistId, upTo: number): Quest[] =>
+    QUESTS.filter((q) => {
+      if (q.pl !== pl) return false
+      const at = doneAt(q.id)
+      return at !== undefined && at <= upTo
+    })
+  const complete = (p: QuestProgress, g: GameEntry, proof: Proof): void => {
     p.done = true
     p.at = g.at
     p.gameId = g.f.gameId
@@ -931,42 +1045,86 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
       kind: 'quest',
       name: p.quest.name,
       xp: TIER_XP[p.quest.tier],
-      quest: p.quest.id
+      quest: p.quest.id,
+      proof
     })
+  }
+  /** Preuve d'une quête terminée par cette partie. */
+  const proofOf = (q: Quest, a: Acc, g: GameEntry): Proof => {
+    const base: Proof = { game: proofGame(g), checks: checksOf(q.conds, g.m) }
+    const s = q.scope
+    switch (s.kind) {
+      case 'game':
+        return s.n > 1
+          ? { ...base, games: lastGames(a.hits), count: a.hits.length, total: [a.hits.length, s.n] }
+          : base
+      case 'streak':
+        return { ...base, games: lastGames(a.run), count: a.run.length }
+      case 'day': {
+        const list = a.days.get(g.day) ?? []
+        return { ...base, games: lastGames(list), count: list.length }
+      }
+      case 'sum':
+        return {
+          ...base,
+          total: [Math.round(a.sum * 10) / 10, s.n],
+          metric: s.metric,
+          games: lastGames(a.hits, 5),
+          count: a.hits.length
+        }
+      case 'distinct':
+        return {
+          ...base,
+          of: s.of,
+          keys: [...a.set.keys()],
+          games: lastGames([...a.set.values()], 60),
+          count: a.set.size
+        }
+      case 'quests':
+        return { game: proofGame(g) }
+    }
   }
   for (const g of games) {
     for (const q of QUESTS) {
       const p = progress.get(q.id)!
       if (p.done || q.scope.kind === 'quests') continue
       if (q.after) {
-        const pre = progress.get(q.after)
-        if (!pre?.done || pre.at! >= g.at) continue
+        const preAt = doneAt(q.after)
+        if (preAt === undefined || preAt >= g.at) continue
         p.locked = false
       }
       if (!eligible(q, g)) continue
       const ok = check(q.conds, g.m)
       if (ok === undefined) continue
       p.tries++
-      p.best = Math.max(p.best, ok ? 1 : fraction(q.conds, g.m))
+      const prevBest = p.best
+      const frac = ok ? 1 : fraction(q.conds, g.m)
+      p.best = Math.max(p.best, frac)
       const a = acc.get(q.id)!
       const s = q.scope
+      const before = p.cur
+      const runBefore = a.run.length
+      const sumBefore = a.sum
       switch (s.kind) {
         case 'game':
-          if (ok) a.count++
-          p.cur = a.count
+          if (ok) a.hits.push(g)
+          p.cur = a.hits.length
           break
         case 'streak':
-          a.streak = ok ? a.streak + 1 : 0
-          p.cur = Math.max(p.cur, a.streak)
+          a.run = ok ? [...a.run, g] : []
+          p.cur = Math.max(p.cur, a.run.length)
           break
         case 'day': {
-          if (ok) a.days.set(g.day, (a.days.get(g.day) ?? 0) + 1)
-          p.cur = Math.max(p.cur, a.days.get(g.day) ?? 0)
+          if (ok) a.days.set(g.day, [...(a.days.get(g.day) ?? []), g])
+          p.cur = Math.max(p.cur, a.days.get(g.day)?.length ?? 0)
           break
         }
         case 'sum': {
           const v = g.m[s.metric]
-          if (ok && v !== undefined) a.sum += v
+          if (ok && v !== undefined) {
+            a.sum += v
+            a.hits.push(g)
+          }
           p.cur = a.sum
           break
         }
@@ -980,22 +1138,68 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
                   : s.of === 'role'
                     ? (g.role ?? '')
                     : String(g.m.ks ?? '')
-            if (key) a.set.add(key)
+            if (key && !a.set.has(key)) a.set.set(key, g)
           }
           p.cur = a.set.size
           break
         }
       }
-      if (p.cur >= p.target) complete(p, g)
+      if (p.cur >= p.target) {
+        complete(p, g, proofOf(q, a, g))
+        continue
+      }
+      // Pas encore réussie : ce qui a avancé dans cette partie.
+      const ev = { source: 'quest' as const, name: q.name, quest: q.id, target: p.target }
+      if (s.kind === 'game' && s.n === 1) {
+        if (!ok && frac >= 0.75 && frac > prevBest) log(g.at, { ...ev, kind: 'near', frac })
+      } else if (s.kind === 'streak') {
+        if (ok) log(g.at, { ...ev, kind: 'progress', from: runBefore, to: a.run.length })
+        else if (runBefore > 0) log(g.at, { ...ev, kind: 'reset', from: runBefore })
+      } else if (s.kind === 'day') {
+        const n = a.days.get(g.day)?.length ?? 0
+        if (ok) log(g.at, { ...ev, kind: 'progress', from: n - 1, to: n })
+      } else if (s.kind === 'sum') {
+        if (a.sum > sumBefore)
+          log(g.at, {
+            ...ev,
+            kind: 'progress',
+            from: Math.round(sumBefore * 10) / 10,
+            to: Math.round(a.sum * 10) / 10,
+            metric: s.metric
+          })
+      } else if (p.cur > before) log(g.at, { ...ev, kind: 'progress', from: before, to: p.cur })
     }
     for (const q of QUESTS) {
       if (q.scope.kind !== 'quests') continue
       const p = progress.get(q.id)!
       if (p.done) continue
-      p.cur = doneIn(q.scope.pl, g.at)
+      const list = doneIn(q.scope.pl, g.at)
+      const before = p.cur
+      p.cur = list.length
       p.best = Math.min(1, p.cur / p.target)
-      if (p.cur >= p.target) complete(p, g)
+      if (p.cur > before && p.cur < p.target)
+        log(g.at, {
+          kind: 'progress',
+          source: 'quest',
+          name: q.name,
+          quest: q.id,
+          from: before,
+          to: p.cur,
+          target: p.target
+        })
+      if (p.cur >= p.target)
+        complete(p, g, { game: proofGame(g), quests: list.map((x) => x.id), count: list.length })
     }
+  }
+  // Réussies avec des parties qui ne sont plus enregistrées : acquises par le journal.
+  for (const q of QUESTS) {
+    const p = progress.get(q.id)!
+    const kept = ledger[`q:${q.id}`]
+    if (p.done || !kept) continue
+    p.done = true
+    p.at = kept.at
+    p.cur = p.target
+    p.best = 1
   }
   for (const q of QUESTS) {
     const p = progress.get(q.id)!
@@ -1013,27 +1217,42 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
     (state.days[day] ?? []).map((def) => {
       const list = (byDay.get(day) ?? []).filter((g) => !def.tag || g.tags.includes(def.tag))
       const target = def.n ?? 1
-      let cur = 0
       let at: number | undefined
       let best = 0
+      const hits: GameEntry[] = []
       for (const g of list) {
         const ok = check(def.conds, g.m)
         if (ok === undefined) continue
         best = Math.max(best, ok ? 1 : fraction(def.conds, g.m))
         if (ok) {
-          cur++
-          if (cur === target) at = g.at
+          hits.push(g)
+          if (hits.length === target) at = g.at
         }
       }
+      const cur = hits.length
       return {
         def,
         done: cur >= target,
         at,
         cur: Math.min(cur, target),
         target,
-        best: Math.max(best, Math.min(1, cur / target))
+        best: Math.max(best, Math.min(1, cur / target)),
+        hits
       }
     })
+  /** Preuve d'une quête du jour réussie. */
+  const dailyProof = (x: DailyStatus): Proof => {
+    const g = x.hits[x.target - 1]
+    const note: Txt | undefined = x.def.tag
+      ? [`Avec ${CLASS_TXT[x.def.tag][0]}`, `With ${CLASS_TXT[x.def.tag][1]}`]
+      : undefined
+    return {
+      game: proofGame(g),
+      ...(x.def.conds.length ? { checks: checksOf(x.def.conds, g.m) } : {}),
+      ...(x.target > 1 ? { games: lastGames(x.hits.slice(0, x.target)), count: x.target } : {}),
+      ...(note ? { note } : {})
+    }
+  }
   const days = Object.keys(state.days).sort()
   let streak = 0
   let lastDay: string | null = null
@@ -1041,13 +1260,26 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
     const st = dayStatus(day)
     const done = st.filter((x) => x.done)
     dailyDone.set(day, done.length)
+    // Quêtes du jour en plusieurs parties : chaque partie qui avance.
+    for (const x of st)
+      x.hits.slice(0, x.target - 1).forEach((g, i) =>
+        log(g.at, {
+          kind: 'progress',
+          source: 'daily',
+          name: x.def.name,
+          from: i,
+          to: i + 1,
+          target: x.target
+        })
+      )
     done.forEach((x, i) =>
       feed.push({
         key: `d:${day}:${x.def.tpl}:${i}`,
         at: x.at!,
         kind: 'daily',
         name: x.def.name,
-        xp: x.def.xp
+        xp: x.def.xp,
+        proof: dailyProof(x)
       })
     )
     if (done.length === st.length && st.length) {
@@ -1057,7 +1289,8 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
         at,
         kind: 'perfect',
         name: ['Journée parfaite', 'Perfect day'],
-        xp: PERFECT_XP
+        xp: PERFECT_XP,
+        proof: { names: done.map((x) => x.def.name) }
       })
     }
     if (done.length) {
@@ -1070,7 +1303,14 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
           at,
           kind: 'streak',
           name: [`Série de ${streak} jours`, `${streak}-day streak`],
-          xp: 20 * Math.min(streak, 7)
+          xp: 20 * Math.min(streak, 7),
+          proof: {
+            note: [
+              `${streak} jours d’affilée avec au moins une quête du jour réussie`,
+              `${streak} days in a row with at least one daily quest done`
+            ],
+            names: done.map((x) => x.def.name)
+          }
         })
       }
     }
@@ -1082,18 +1322,17 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
 
   // 3. Semaines : quêtes, bingo, champion de la semaine.
   const weekGames = (week: string): GameEntry[] => games.filter((g) => g.week === week)
-  const questsDoneIn = (week: string): number[] =>
+  const questsDoneIn = (week: string): QuestProgress[] =>
     [...progress.values()]
       .filter((p) => p.done && weekKey(p.at!) === week)
-      .map((p) => p.at!)
-      .sort((a, b) => a - b)
+      .sort((a, b) => a.at! - b.at!)
   const weekStatus = (
     week: string
   ): {
     quests: WeeklyStatus[]
     bingo: BingoCell[]
-    lines: number[]
-    champ?: { champ: number; played?: number; won?: number }
+    lines: { at: number; proof: Proof }[]
+    champ?: { champ: number; played?: GameEntry; won?: GameEntry }
   } => {
     const def = state.weeks[week]
     if (!def) return { quests: [], bingo: [], lines: [] }
@@ -1101,61 +1340,138 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
     const quests = def.quests.map((w): WeeklyStatus => {
       let cur = 0
       let at: number | undefined
-      const reach = (v: number, t: number): void => {
+      let proof: Proof | undefined
+      const steps: [number, number][] = []
+      const reach = (v: number, t: number, make: () => Proof): void => {
         cur = v
-        if (at === undefined && v >= w.n) at = t
+        steps.push([t, v])
+        if (at === undefined && v >= w.n) {
+          at = t
+          proof = make()
+        }
       }
       if (w.kind === 'dailies') {
         const done = [...days]
           .filter((d) => weekKey(new Date(`${d}T12:00:00`).getTime() + DAY_SHIFT) === week)
-          .flatMap((d) =>
-            dayStatus(d)
-              .filter((x) => x.done)
-              .map((x) => x.at!)
-          )
-          .sort((a, b) => a - b)
-        done.forEach((t, i) => reach(i + 1, t))
+          .flatMap((d) => dayStatus(d).filter((x) => x.done))
+          .sort((a, b) => a.at! - b.at!)
+        done.forEach((x, i) =>
+          reach(i + 1, x.at!, () => ({
+            names: done.slice(0, i + 1).map((y) => y.def.name),
+            total: [i + 1, w.n]
+          }))
+        )
       } else if (w.kind === 'quests') {
-        questsDoneIn(week).forEach((t, i) => reach(i + 1, t))
+        const done = questsDoneIn(week)
+        done.forEach((x, i) =>
+          reach(i + 1, x.at!, () => ({
+            quests: done.slice(0, i + 1).map((y) => y.quest.id),
+            total: [i + 1, w.n]
+          }))
+        )
       } else {
-        let streakNow = 0
+        let run: GameEntry[] = []
         let sum = 0
-        const set = new Set<number>()
+        const hits: GameEntry[] = []
+        const champs = new Map<number, GameEntry>()
         for (const g of list) {
           const ok = check(w.conds, g.m)
           if (w.kind === 'streak') {
-            streakNow = ok ? streakNow + 1 : 0
-            if (streakNow > cur) reach(streakNow, g.at)
+            run = ok ? [...run, g] : []
+            if (run.length > cur)
+              reach(run.length, g.at, () => ({ game: proofGame(g), games: lastGames(run) }))
           } else if (ok) {
-            if (w.kind === 'game') reach(cur + 1, g.at)
+            hits.push(g)
+            if (w.kind === 'game')
+              reach(cur + 1, g.at, () => ({
+                game: proofGame(g),
+                games: lastGames(hits),
+                total: [hits.length, w.n]
+              }))
             else if (w.kind === 'sum') {
               sum += g.m[w.metric!] ?? 0
-              reach(sum, g.at)
+              reach(sum, g.at, () => ({
+                game: proofGame(g),
+                total: [Math.round(sum * 10) / 10, w.n],
+                metric: w.metric,
+                games: lastGames(hits),
+                count: hits.length
+              }))
             } else if (w.kind === 'distinct') {
-              set.add(g.champ)
-              reach(set.size, g.at)
+              if (!champs.has(g.champ)) champs.set(g.champ, g)
+              reach(champs.size, g.at, () => ({
+                game: proofGame(g),
+                of: 'champ',
+                keys: [...champs.keys()].map(String),
+                games: lastGames([...champs.values()])
+              }))
             }
           }
         }
       }
-      return { def: w, done: at !== undefined, at, cur: Math.min(cur, w.n), target: w.n }
+      return {
+        def: w,
+        done: at !== undefined,
+        at,
+        cur: Math.min(cur, w.n),
+        target: w.n,
+        steps,
+        ...(proof ? { proof } : {})
+      }
     })
-    const bingo = def.bingo.map((conds): BingoCell => {
-      const g = list.find((x) => check(conds, x.m) === true)
-      return { conds, done: !!g, at: g?.at }
-    })
-    const lines = BINGO_LINES.filter((l) => l.every((i) => bingo[i]?.done)).map((l) =>
-      Math.max(...l.map((i) => bingo[i].at!))
-    )
-    let champ: { champ: number; played?: number; won?: number } | undefined
+    const cellGames = def.bingo.map((conds) => list.find((x) => check(conds, x.m) === true))
+    const bingo = def.bingo.map((conds, i): BingoCell => ({
+      conds,
+      done: !!cellGames[i],
+      at: cellGames[i]?.at
+    }))
+    const lines = BINGO_LINES.filter((l) => l.every((i) => bingo[i]?.done)).map((l) => ({
+      at: Math.max(...l.map((i) => bingo[i].at!)),
+      proof: {
+        cells: l.map((i) => bingo[i].conds),
+        games: lastGames([...new Set(l.map((i) => cellGames[i]!))].sort((a, b) => a.at - b.at))
+      } as Proof
+    }))
+    let champ: { champ: number; played?: GameEntry; won?: GameEntry } | undefined
     if (def.champ) {
       const mine = list.filter((g) => g.champ === def.champ)
-      champ = { champ: def.champ, played: mine[0]?.at, won: mine.find((g) => g.m.win === 1)?.at }
+      champ = { champ: def.champ, played: mine[0], won: mine.find((g) => g.m.win === 1) }
     }
     return { quests, bingo, lines, champ }
   }
   for (const week of Object.keys(state.weeks).sort()) {
     const st = weekStatus(week)
+    // Ce qui a avancé partie par partie (sans la réussite, déjà dans le journal).
+    for (const x of st.quests) {
+      let prev = 0
+      for (const [t, v] of x.steps) {
+        if (v > prev && v < x.target)
+          log(t, {
+            kind: 'progress',
+            source: 'weekly',
+            name: x.def.name,
+            from: Math.round(prev * 10) / 10,
+            to: Math.round(v * 10) / 10,
+            target: x.target,
+            ...(x.def.kind === 'sum' ? { metric: x.def.metric } : {})
+          })
+        prev = Math.max(prev, v)
+      }
+    }
+    const cellsAt = new Map<number, Cond[][]>()
+    st.bingo.forEach((c) => {
+      if (c.at !== undefined) cellsAt.set(c.at, [...(cellsAt.get(c.at) ?? []), c.conds])
+    })
+    for (const [t, cells] of cellsAt)
+      log(t, {
+        kind: 'cell',
+        source: 'bingo',
+        name: [
+          `Bingo : ${cells.length} case(s) cochée(s)`,
+          `Bingo: ${cells.length} cell(s) ticked`
+        ],
+        cells
+      })
     st.quests.forEach((x, i) => {
       if (x.done)
         feed.push({
@@ -1163,16 +1479,18 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
           at: x.at!,
           kind: 'weekly',
           name: x.def.name,
-          xp: x.def.xp
+          xp: x.def.xp,
+          ...(x.proof ? { proof: x.proof } : {})
         })
     })
-    st.lines.forEach((at, i) =>
+    st.lines.forEach((line, i) =>
       feed.push({
         key: `b:${week}:${i}`,
-        at,
+        at: line.at,
         kind: 'bingo',
         name: [`Bingo ! (ligne ${i + 1})`, `Bingo! (line ${i + 1})`],
-        xp: BINGO_LINE_XP
+        xp: BINGO_LINE_XP,
+        proof: line.proof
       })
     )
     if (st.bingo.length && st.bingo.every((c) => c.done)) {
@@ -1182,24 +1500,27 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
         at,
         kind: 'bingo',
         name: ['Grille complète !', 'Full card!'],
-        xp: BINGO_FULL_XP
+        xp: BINGO_FULL_XP,
+        proof: { total: [16, 16] }
       })
     }
     if (st.champ?.played)
       feed.push({
         key: `cp:${week}`,
-        at: st.champ.played,
+        at: st.champ.played.at,
         kind: 'champ',
         name: ['Champion de la semaine : joué', 'Champion of the week: played'],
-        xp: WEEK_CHAMP_XP.played
+        xp: WEEK_CHAMP_XP.played,
+        proof: { game: proofGame(st.champ.played) }
       })
     if (st.champ?.won)
       feed.push({
         key: `cw:${week}`,
-        at: st.champ.won,
+        at: st.champ.won.at,
         kind: 'champ',
         name: ['Champion de la semaine : victoire', 'Champion of the week: won'],
-        xp: WEEK_CHAMP_XP.won
+        xp: WEEK_CHAMP_XP.won,
+        proof: { game: proofGame(st.champ.won) }
       })
   }
   const thisWeek = weekKey(now)
@@ -1217,7 +1538,26 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
       return { contract: c, state: now > c.at + CONTRACT_WINDOW.after ? 'expired' : 'pending' }
     const q = c.quest ? QUEST_BY_ID.get(c.quest) : undefined
     const ok = (q ? eligible(q, g) : true) && check(c.conds, g.m) === true
-    if (ok) feed.push({ key: `c:${c.id}`, at: g.at, kind: 'contract', name: c.name, xp: c.xp })
+    const kind: Record<Contract['kind'], Txt> = {
+      sig: ['Contrat : défi du champion', 'Contract: champion challenge'],
+      record: ['Contrat : record personnel', 'Contract: personal record'],
+      bet: ['Contrat : pari', 'Contract: bet']
+    }
+    if (ok)
+      feed.push({
+        key: `c:${c.id}`,
+        at: g.at,
+        kind: 'contract',
+        name: c.name,
+        xp: c.xp,
+        proof: { game: proofGame(g), checks: checksOf(c.conds, g.m), note: kind[c.kind] }
+      })
+    if (!ok)
+      log(g.at, {
+        kind: 'contract',
+        source: 'contract',
+        name: c.name
+      })
     return { contract: c, state: ok ? 'success' : 'failed', gameId: g.f.gameId }
   })
 
@@ -1235,19 +1575,31 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
         at: g.at,
         kind: 'nemesis',
         name: ['Vengeance accomplie', 'Vengeance achieved'],
-        xp: NEMESIS_XP
+        xp: NEMESIS_XP,
+        proof: { game: proofGame(g), foe: [nemesis.champ, on.get(nemesis.champ) ?? 0] }
       })
       nemesis = null
     }
     if (g.m.win === 0) {
       const worst = [...by.entries()].sort((a, b) => b[1] - a[1])[0]
-      if (worst && worst[1] >= 2) nemesis = { champ: worst[0], since: g.at, kills: worst[1] }
+      if (worst && worst[1] >= 2) {
+        nemesis = { champ: worst[0], since: g.at, kills: worst[1] }
+        log(g.at, {
+          kind: 'nemesis',
+          source: 'nemesis',
+          name: ['Nouvelle némésis', 'New nemesis'],
+          foe: worst[0],
+          to: worst[1]
+        })
+      }
     }
   }
 
   // 6. Réussites acquises mais plus recalculables (bilans effacés, catalogue modifié).
   const computed = new Set(feed.map((x) => x.key))
   const fresh = feed.filter((x) => !ledger[x.key])
+  // Réussites déjà acquises dont le journal n'avait pas encore les détails (versions précédentes).
+  const backfill = feed.filter((x) => ledger[x.key] && !ledger[x.key].proof && x.proof)
   for (const [key, item] of Object.entries(ledger))
     if (!computed.has(key)) feed.push({ key, ...item })
 
@@ -1323,6 +1675,8 @@ export function evaluate(state: QuestState, all: GameEntry[], now: number): Ques
     vengeances,
     feed,
     fresh,
+    backfill,
+    byGame,
     games: games.length
   }
 }

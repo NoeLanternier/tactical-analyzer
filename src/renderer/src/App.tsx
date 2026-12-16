@@ -313,7 +313,7 @@ export default function App(): ReactElement {
               <QuestToasts q={quests} max={2} />
             </div>
           )}
-          {t.gd && tab === 'review' && <ReviewTab t={t} />}
+          {t.gd && tab === 'review' && <ReviewTab t={t} q={quests} />}
           {quests.available && tab === 'quests' && <QuestsTab t={t} q={quests} />}
           {tab === 'settings' && <SettingsTab t={t} />}
         </main>

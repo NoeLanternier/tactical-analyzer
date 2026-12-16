@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactElement } from 'react'
+import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -10,6 +10,8 @@ import {
   TriangleAlert
 } from 'lucide-react'
 import type { TactiqueState } from '../hooks/useTactique'
+import type { QuestsState } from '../hooks/useQuests'
+import { QuestsInGame } from './QuestLog'
 import { champIcon } from '../engine/gameData'
 import { categoryLabel, tipFor, type Category, type GameReport } from '../engine/postgame'
 import { fmtNumber, fmtPct, getLang, tr } from '../../../shared/i18n'
@@ -113,7 +115,16 @@ function Toolbar({ t }: { t: TactiqueState }): ReactElement {
   )
 }
 
-function ReportView({ r, version }: { r: GameReport; version: string }): ReactElement {
+function ReportView({
+  r,
+  version,
+  extra
+}: {
+  r: GameReport
+  version: string
+  /** Affiché sous le résumé de la partie (quêtes de la partie, édition personnelle). */
+  extra?: ReactNode
+}): ReactElement {
   const good = r.findings.filter((f) => f.tone === 'good').slice(0, 4)
   const bad = r.findings.filter((f) => f.tone === 'bad').slice(0, 5)
   const s = r.stats
@@ -184,6 +195,7 @@ function ReportView({ r, version }: { r: GameReport; version: string }): ReactEl
           )
         )}
       </Card>
+      {extra}
 
       {bad.length > 0 && (
         <Card title={tr('À travailler', 'To work on')}>
@@ -628,7 +640,14 @@ function typesOf(reports: GameReport[]): { type: GameType; games: number }[] {
     .sort((a, b) => b.games - a.games)
 }
 
-export function ReviewTab({ t }: { t: TactiqueState }): ReactElement | null {
+export function ReviewTab({
+  t,
+  q
+}: {
+  t: TactiqueState
+  /** Quêtes (édition personnelle) : ce que chaque partie a fait avancer. */
+  q?: QuestsState
+}): ReactElement | null {
   const [selected, setSelected] = useState<number | null>(null)
   const [picked, setPicked] = useState<GameType | 'all'>('all')
   const { gd } = t
@@ -716,7 +735,13 @@ export function ReviewTab({ t }: { t: TactiqueState }): ReactElement | null {
               </button>
             ))}
           </div>
-          {current && <ReportView r={current} version={gd.version} />}
+          {current && (
+            <ReportView
+              r={current}
+              version={gd.version}
+              extra={q?.available && <QuestsInGame t={t} q={q} at={current.facts.createdAt} />}
+            />
+          )}
           <SelfCheckCard
             reports={shown}
             type={type}

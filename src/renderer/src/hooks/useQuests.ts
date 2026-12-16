@@ -199,7 +199,8 @@ export function useQuests(t: TactiqueState): QuestsState {
   useEffect(() => {
     if (!state) return
     const fresh = board?.fresh ?? []
-    const next = recordFresh(state, fresh)
+    // Les détails des réussites déjà acquises sont complétés sans nouvelle annonce.
+    const next = recordFresh(state, [...fresh, ...(board?.backfill ?? [])])
     const json = JSON.stringify(next)
     if (json === lastSaved.current) return
     const timer = setTimeout(() => {
