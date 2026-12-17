@@ -43,6 +43,7 @@ import {
   type PurchaseAlert
 } from '../engine/items'
 import { RIOT_COMPLIANT } from '../../../shared/edition'
+import { modeOf, type ModeKey } from '../../../shared/gameModes'
 import { buildRunePage, type ResolvedRunePage } from '../engine/runes'
 import { chooseVariant, type VariantChoice } from '../engine/variants'
 import { tw } from '../engine/tuning'
@@ -136,6 +137,8 @@ export interface TactiqueState {
    * sinon (ARAM, Swiftplay, modes…), l'app ne conseille pas et la partie ne compte nulle part.
    */
   supported: boolean
+  /** Mode hors Faille reconnu (ARAM, ARAM Mayhem, Arène, URF…), sinon null. */
+  mode: ModeKey | null
   /**
    * Partie en cours (file du client) : nature de la file et type pour les statistiques (null :
    * personnalisée, contre l'IA… jamais comptée ; ou file inconnue).
@@ -270,6 +273,10 @@ export function useTactique(): TactiqueState {
           ? riftGame(0, liveMode, liveMap)
           : true,
     [queue, liveMode, liveMap]
+  )
+  const mode = useMemo(
+    () => (supported ? null : modeOf(queue, liveMode)),
+    [supported, queue, liveMode]
   )
   // Poste joué : chaque poste a sa méta (builds, draft, repères).
   const liveMe = useMemo(() => (gd ? findMe(gd, live, null) : null), [gd, live])
@@ -786,6 +793,7 @@ export function useTactique(): TactiqueState {
     itemSetSync,
     role,
     supported,
+    mode,
     queueKind: queueInfo.kind,
     gameType,
     advice,

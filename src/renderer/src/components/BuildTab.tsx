@@ -245,7 +245,13 @@ function StartNote({ t }: { t: TactiqueState }): ReactElement | null {
   )
 }
 
-function SyncBadge({ sync, okText }: { sync: SyncState; okText: string }): ReactElement | null {
+export function SyncBadge({
+  sync,
+  okText
+}: {
+  sync: SyncState
+  okText: string
+}): ReactElement | null {
   switch (sync.state) {
     case 'pending':
       return (

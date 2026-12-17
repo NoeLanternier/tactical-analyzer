@@ -319,6 +319,40 @@ export type RiotStartBundles = {
   bundles: number[][]
 }[]
 
+/** Demande du build d'un champion dans un mode (édition personnelle). */
+export interface ModeSourcesRequest {
+  champKey: number
+  /** Identifiant Data Dragon (« MonkeyKing »). */
+  champId: string
+  mode: import('./gameModes').ModeKey
+  /** Version du jeu (Data Dragon), pour le patch des statistiques. */
+  version: string
+}
+
+/** Augment du jeu (CommunityDragon) : noms, rareté et icône. */
+export interface AugmentRaw {
+  id: number
+  fr: string
+  en: string
+  /** kSilver, kGold, kPrismatic. */
+  rarity: string
+  /** Chemin « /lol-game-data/assets/… ». */
+  icon: string
+}
+
+/** Données brutes des sites pour le build d'un mode (lues et corrigées dans engine/modeBuild). */
+export interface ModeSources {
+  /** Fichier de statistiques U.GG (format compact de ses pages). */
+  ugg: { patch: string; data: unknown } | null
+  /** Texte renvoyé par l'accès officiel d'OP.GG. */
+  opgg: { text: string } | null
+  /** Classement U.GG des augments d'ARAM Mayhem pour le champion. */
+  mayhem: { patch: string; data: unknown } | null
+  augments: AugmentRaw[] | null
+  /** Sources injoignables (message court). */
+  errors: string[]
+}
+
 export interface RawPostGame {
   gameId: number
   game: unknown
@@ -357,6 +391,8 @@ export interface TactiqueApi {
   ) => Promise<RecommendedRunePage[]>
   /** Départs proposés par la boutique du jeu pour ce champion (édition personnelle, sinon null). */
   getRiotStart: (alias: string) => Promise<RiotStartBundles | null>
+  /** Build d'un mode (ARAM, Mayhem, Arène…) : sources lues sur les sites (édition personnelle). */
+  getModeSources: (req: ModeSourcesRequest) => Promise<ModeSources | null>
   getChampionPool: () => Promise<ChampionPool>
   /** Rang classé solo du joueur ('GOLD', 'UNRANKED'…), null si inconnu. */
   getRankedTier: () => Promise<string | null>

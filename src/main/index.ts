@@ -29,12 +29,14 @@ import { langFromLocale, setLang, tr, type Lang } from '../shared/i18n'
 import { loadMetaText, saveMetaText } from './metaCache'
 import { diag } from './diag'
 import { getRiotStart } from './riotStart'
+import { getModeSources } from './modeSources'
 import {
   metaFallbackUrl,
   type ItemSetPayload,
   type RawPostGame,
   type RunePagePayload,
-  type Settings
+  type Settings,
+  type ModeSourcesRequest
 } from '../shared/types'
 
 // Plus de "ignore-certificate-errors" : l'API en jeu est vérifiée avec le certificat Riot (live.ts).
@@ -332,6 +334,7 @@ function registerIpc(): void {
       lcu.getRecommendedRunes(championId, position, Number(mapId) || 11)
   )
   ipcMain.handle('get-riot-start', (_e, alias: string) => getRiotStart(String(alias)))
+  ipcMain.handle('get-mode-sources', (_e, req: ModeSourcesRequest) => getModeSources(req))
 
   ipcMain.handle('get-champion-pool', () => lcu.getChampionPool())
   ipcMain.handle('get-ranked-tier', () => lcu.getRankedTier())

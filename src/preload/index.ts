@@ -47,6 +47,7 @@ const api: TactiqueApi = {
   getRecommendedRunes: (championId, position, mapId) =>
     ipcRenderer.invoke('get-recommended-runes', championId, position, mapId),
   getRiotStart: (alias) => ipcRenderer.invoke('get-riot-start', alias),
+  getModeSources: (req) => ipcRenderer.invoke('get-mode-sources', req),
   getChampionPool: () => ipcRenderer.invoke('get-champion-pool'),
   getRankedTier: () => ipcRenderer.invoke('get-ranked-tier'),
   getAppInfo: () => ipcRenderer.invoke('get-app-info'),

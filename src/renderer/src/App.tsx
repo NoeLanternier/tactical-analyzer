@@ -20,6 +20,8 @@ import { SettingsTab } from './components/SettingsTab'
 import { ReviewTab } from './components/ReviewTab'
 import { QuestsTab } from './components/QuestsTab'
 import { useQuests, type QuestsState } from './hooks/useQuests'
+import { useModeBuild } from './hooks/useModeBuild'
+import { ModeBuildView } from './components/ModeBuildView'
 import { itemIcon } from './engine/gameData'
 import { tr } from '../../shared/i18n'
 import { RIOT_COMPLIANT } from '../../shared/edition'
@@ -58,6 +60,8 @@ export default function App(): ReactElement {
   const t = useTactique()
   // Quêtes : édition personnelle seulement (le hook ne fait rien dans l'édition publique).
   const quests = useQuests(t)
+  // Build des modes hors Faille (ARAM, Arène, URF…) : édition personnelle seulement.
+  const modeBuild = useModeBuild(t)
   const [hovered, setHovered] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [tab, setTab] = useState<Tab>('build')
@@ -287,7 +291,7 @@ export default function App(): ReactElement {
               )}
             </p>
           )}
-          {!t.supported && (
+          {!t.supported && !modeBuild.mode && (
             <p className="mb-2 rounded bg-orange-500/10 px-2 py-1 text-[10px] leading-snug text-orange-200">
               {tr(
                 'Partie non prise en charge (ARAM, Swiftplay, mode temporaire, Arène…) : l’app ne sert que la Faille en classée et en normale. Pas de conseils, et la partie ne compte nulle part.',
@@ -306,7 +310,18 @@ export default function App(): ReactElement {
               )}
             </div>
           )}
+          {!t.supported && modeBuild.mode && tab !== 'build' && tab !== 'settings' && (
+            <p className="mb-2 rounded bg-lolblue/10 px-2 py-1 text-[10px] leading-snug text-lolblue">
+              {tr(
+                'Mode hors Faille : seul l’onglet Build sert (build repris de U.GG et OP.GG). Analyse et bilans ne couvrent que la Faille.',
+                'Non-Rift mode: only the Build tab applies (build taken from U.GG and OP.GG). Analysis and reviews only cover the Rift.'
+              )}
+            </p>
+          )}
           {t.gd && t.supported && tab === 'build' && <BuildTab t={t} />}
+          {t.gd && !t.supported && modeBuild.mode && tab === 'build' && (
+            <ModeBuildView t={t} m={modeBuild} />
+          )}
           {t.gd && t.supported && tab === 'analyse' && <AnalysisTab t={t} />}
           {quests.toasts.length > 0 && (
             <div className="mb-2">

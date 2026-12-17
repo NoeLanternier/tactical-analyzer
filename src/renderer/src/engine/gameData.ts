@@ -70,6 +70,12 @@ export interface ItemInfo {
   evolvesFrom: number | null
   /** Objet dont l'effet réduit les soins adverses (Blessures graves). */
   grievous: boolean
+  /** Cartes où l'objet existe (11 Faille, 12 Abîme hurlant, 30 Arène…). */
+  maps: number[]
+  /** Vendu en boutique (sinon : évolution, objet de quête, objet réservé à un champion…). */
+  purchasable: boolean
+  /** Objet réservé à un champion (Kalista, Gangplank…), sinon vide. */
+  requiredChampion: string
   /** Caractéristiques qui comptent face à lui (voir itemTraits.ts). */
   traits: FoeTrait[]
 }
@@ -221,7 +227,12 @@ export function buildGameData(raw: RawGameData): GameData {
         !tags.includes('Boots'),
       evolvesFrom: evolutionOf(it),
       grievous: /grievous|blessures graves/i.test(description),
-      traits: itemTraits(description, it.stats ?? {})
+      traits: itemTraits(description, it.stats ?? {}),
+      maps: Object.entries<boolean>(it.maps ?? {})
+        .filter(([, on]) => on)
+        .map(([m]) => Number(m)),
+      purchasable,
+      requiredChampion: String(it.requiredChampion ?? '')
     }
     items.set(id, item)
     // On privilégie la version achetable sur la Faille (Arène et autres cartes : doublons de noms).
@@ -289,6 +300,8 @@ export const champIcon = (version: string, id: string): string =>
 export const itemIcon = (version: string, id: number): string =>
   `${DDRAGON}/cdn/${version}/img/item/${id}.png`
 export const runeIcon = (icon: string): string => `${DDRAGON}/cdn/img/${icon}`
+export const spellIcon = (version: string, key: string): string =>
+  `${DDRAGON}/cdn/${version}/img/spell/${key}.png`
 
 /** Retrouve le champion d'un joueur de l'API en jeu. */
 export function champFromLive(
