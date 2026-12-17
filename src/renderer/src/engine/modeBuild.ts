@@ -6,7 +6,9 @@ import type {
 } from '../../../shared/types'
 import { GAME_MODES, type ModeKey } from '../../../shared/gameModes'
 import { tr } from '../../../shared/i18n'
-import type { GameData, ItemInfo } from './gameData'
+import { baseItemId, type GameData, type ItemInfo } from './gameData'
+import { formOfTransform } from './forms'
+import type { FormKey } from '../data/junglers'
 import { SHARDS } from './runes'
 import { SUMMONER_SPELLS } from '../data/spells'
 
@@ -331,6 +333,16 @@ export interface ModeBuild {
   notes: Txt[]
   /** Sources injoignables ou sans données pour ce mode. */
   missing: Txt[]
+  /**
+   * Champion à formes (Kayn) : build de chaque forme (U.GG les publie à part ; OP.GG réunit les
+   * deux formes), en plus du build commun.
+   */
+  forms?: ModeFormBuild[]
+}
+
+export interface ModeFormBuild {
+  key: FormKey
+  build: ModeBuild
 }
 
 /** Objet utilisable dans ce mode, sinon une correction (ou null : à retirer). */
@@ -346,7 +358,11 @@ function fixItem(
     notes.push([`Objet inconnu (#${id}) retiré.`, `Unknown item (#${id}) removed.`])
     return null
   }
-  if (it.requiredChampion && it.requiredChampion !== champId) return null
+  // Objet réservé à un autre champion (Data Dragon écrit parfois « FiddleSticks ») ; balises
+  // (données d'office, jamais achetées).
+  if (it.requiredChampion && it.requiredChampion.toLowerCase() !== champId.toLowerCase())
+    return null
+  if (it.tags.includes('Trinket')) return null
   const onMap = it.maps.length === 0 || it.maps.includes(map)
   if (onMap && it.purchasable) return it
   // Évolution (Muramana, Séraphin…) : on achète l'objet d'origine.
@@ -537,6 +553,54 @@ export function condenseModeBuild(
   champKey: number,
   src: ModeSources
 ): ModeBuild {
+  const all = condenseOne(gd, mode, champKey, src)
+  // Champion à formes : build de chaque forme, sur les seules statistiques U.GG de cette forme.
+  const champId = gd.champions.get(champKey)?.id ?? ''
+  const forms: ModeFormBuild[] = []
+  for (const f of src.forms ?? []) {
+    const key = formOfTransform(champId, f.transform)
+    if (!key || forms.some((x) => x.key === key)) continue
+    const b = condenseOne(gd, mode, champKey, {
+      ...src,
+      ugg: { patch: f.patch, data: f.data },
+      opgg: null,
+      forms: null,
+      errors: []
+    })
+    if (b.sources.length) forms.push({ key, build: { ...b, missing: [] } })
+  }
+  return forms.length >= 2 ? { ...all, forms } : all
+}
+
+/**
+ * Forme révélée par les objets possédés : objets d'une seule forme (premiers objets : poids 2 ;
+ * bottes et objets suivants : 1). Null tant qu'aucun ne départage.
+ */
+export function modeFormFromItems(
+  gd: GameData,
+  forms: ModeFormBuild[],
+  ownedIds: number[]
+): FormKey | null {
+  const sets = forms.map((f) => {
+    const m = new Map<number, number>()
+    for (const c of f.build.core) m.set(c.id, 2)
+    for (const id of [f.build.boots?.id, ...f.build.later.map((l) => l.id)])
+      if (id && !m.has(id)) m.set(id, 1)
+    return m
+  })
+  const owned = [...new Set(ownedIds.map((id) => baseItemId(gd, id)))]
+  const scores = forms.map((_, i) =>
+    owned.reduce((t, id) => {
+      const w = sets[i].get(id) ?? 0
+      return w > 0 && !sets.some((s, j) => j !== i && s.has(id)) ? t + w : t
+    }, 0)
+  )
+  const order = scores.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])
+  if (!order.length || order[0][0] <= 0) return null
+  return order[0][0] >= 2 * (order[1]?.[0] ?? 0) ? forms[order[0][1]].key : null
+}
+
+function condenseOne(gd: GameData, mode: ModeKey, champKey: number, src: ModeSources): ModeBuild {
   const info = GAME_MODES[mode]
   const champId = gd.champions.get(champKey)?.id ?? ''
   const sources = readSources(src)

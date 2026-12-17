@@ -348,6 +348,8 @@ export interface ModeSources {
   opgg: { text: string } | null
   /** Classement U.GG des augments d'ARAM Mayhem pour le champion. */
   mayhem: { patch: string; data: unknown } | null
+  /** Champion à formes (Kayn) : statistiques U.GG de chaque forme (numéro Riot de la forme). */
+  forms?: { transform: number; patch: string; data: unknown }[] | null
   augments: AugmentRaw[] | null
   /** Sources injoignables (message court). */
   errors: string[]

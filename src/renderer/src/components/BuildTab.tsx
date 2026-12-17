@@ -10,6 +10,9 @@ import { AdviceCard, PickVerdictCard } from './AdviceCard'
 import { levelName } from '../engine/metaLevel'
 import { roleLabel } from '../engine/role'
 import { spellName } from '../data/spells'
+import { formLabel, formName } from '../engine/forms'
+import { FormButtons } from './FormPicker'
+import { FORM_TONE } from './formTone'
 
 const ARCHETYPE_LABEL: Record<string, [string, string]> = {
   AD_FIGHTER: ['Combattant AD', 'AD Fighter'],
@@ -31,9 +34,59 @@ const KIND_LABEL: Record<string, [string, string]> = {
   owned: ['Acheté', 'Bought']
 }
 
+/**
+ * Champion à formes (Kayn) : forme suivie (prévue, révélée par un objet ou choisie), son build, et
+ * de quoi choisir l'autre forme.
+ */
+export function FormCard({ t }: { t: TactiqueState }): ReactElement | null {
+  const choice = t.variant
+  const form = choice?.form
+  if (!choice?.chosen || !form || !t.gd) return null
+  const gd = t.gd
+  const tone = FORM_TONE[form.info.tone]
+  const chosen = choice.chosen.variant
+  const first = gd.itemsByName.get(norm(chosen.key))
+  const probs = form.forecast?.probs
+  return (
+    <div className={`rounded border p-2 ${tone.box}`}>
+      <div className="flex items-center gap-2">
+        {first && <ItemIcon item={first} version={gd.version} size={28} />}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-100">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${tone.dot}`} />
+            <span className="truncate">
+              {tr('Forme', 'Form')} <b className={tone.text}>{formLabel(form.info)}</b>
+            </span>
+          </div>
+          <div className="truncate text-[10px] text-slate-400">{choice.reason}</div>
+        </div>
+        {choice.locked && <Chip tone="green">{tr('suivie', 'locked')}</Chip>}
+      </div>
+      <div className="mt-1.5">
+        <FormButtons
+          champId={t.champ?.id}
+          current={form.key}
+          picked={t.formPick}
+          probs={probs}
+          onPick={t.setFormPick}
+        />
+      </div>
+      <div className="mt-1 text-[9px] leading-snug text-slate-500">
+        {tr(
+          `${formName(form.info)} se remplit par les ${form.info.fill[0]}`,
+          `${formName(form.info)} fills from ${form.info.fill[1]}`
+        )}{' '}
+        · {fmtPct(chosen.share)} {tr('des parties', 'of games')} {levelName(t.build?.bracket)} (
+        {fmtNumber(chosen.games)}, {fmtPct(chosen.winRate, 1)} {tr('V', 'WR')})
+      </div>
+    </div>
+  )
+}
+
 /** Famille de build suivie (quand le champion en a plusieurs en Master+) et les autres choix. */
 function VariantCard({ t }: { t: TactiqueState }): ReactElement | null {
   const choice = t.variant
+  if (choice?.form) return <FormCard t={t} />
   if (!choice?.chosen || !t.gd || t.genericBuild) return null
   const gd = t.gd
   const item = (name: string): ItemInfo | undefined => gd.itemsByName.get(norm(name))

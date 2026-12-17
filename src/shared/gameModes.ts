@@ -121,6 +121,13 @@ export const GAME_MODES: Record<ModeKey, GameModeInfo> = {
   }
 }
 
+/**
+ * Champions à formes (identifiant Data Dragon) et numéros de leurs formes dans les parties Riot
+ * (championTransform) : seul Kayn (1 Rhaast, 2 Assassin de l'ombre). U.GG publie le build de
+ * chaque forme à part (« ct-overview », champion n° forme × 100 000 + clé du champion).
+ */
+export const FORM_TRANSFORMS: Record<string, number[]> = { Kayn: [1, 2] }
+
 export const MODE_KEYS = Object.keys(GAME_MODES) as ModeKey[]
 
 export const isModeKey = (x: unknown): x is ModeKey =>

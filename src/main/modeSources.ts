@@ -1,6 +1,6 @@
 import { app, net } from 'electron'
 import { RIOT_COMPLIANT } from '../shared/edition'
-import { GAME_MODES, previousPatch, statsPatch } from '../shared/gameModes'
+import { FORM_TRANSFORMS, GAME_MODES, previousPatch, statsPatch } from '../shared/gameModes'
 import type { AugmentRaw, ModeSources, ModeSourcesRequest } from '../shared/types'
 import { loadMetaCache, saveMetaCache } from './metaCache'
 import { debugLog } from './logger'
@@ -17,7 +17,7 @@ import { debugLog } from './logger'
 
 const HALF_DAY = 12 * 3600 * 1000
 const TIMEOUT = 8000
-const UGG = 'https://stats2.u.gg/lol/1.5/overview'
+const UGG = 'https://stats2.u.gg/lol/1.5'
 const UGG_STATIC = 'https://static.bigbrain.gg/custom-aram-mayhem'
 const OPGG_MCP = 'https://mcp-api.op.gg/mcp'
 const CDRAGON = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global'
@@ -42,11 +42,20 @@ function fresh<T>(key: string, maxAge = HALF_DAY): T | null {
   return c && Date.now() - Date.parse(c.savedAt) < maxAge ? (c.data as T) : null
 }
 
-/** Statistiques U.GG du champion : patch du jeu, sinon le précédent (début de patch). */
-async function ugg(mode: string, champKey: number, version: string): Promise<ModeSources['ugg']> {
+/**
+ * Statistiques U.GG du champion : patch du jeu, sinon le précédent (début de patch). `kind` :
+ * « overview » (toutes les parties) ou « ct-overview » (une forme du champion, `champKey` valant
+ * alors forme × 100 000 + clé du champion).
+ */
+async function ugg(
+  mode: string,
+  champKey: number,
+  version: string,
+  kind: 'overview' | 'ct-overview' = 'overview'
+): Promise<ModeSources['ugg']> {
   let patch = statsPatch(version)
   for (let i = 0; patch && i < 2; i++, patch = previousPatch(patch)) {
-    const url = `${UGG}/${patch}/${mode}/${champKey}/1.5.0.json`
+    const url = `${UGG}/${kind}/${patch}/${mode}/${champKey}/1.5.0.json`
     const cached = fresh<unknown>(url)
     if (cached) return { patch, data: cached }
     const res = await fetchText(url)
@@ -229,6 +238,15 @@ export async function getModeSources(req: ModeSourcesRequest): Promise<ModeSourc
       return null
     }
   }
+  // Champion à formes (Kayn) : build de chaque forme, à part.
+  const transforms = mode.ugg ? (FORM_TRANSFORMS[req.champId] ?? []) : []
+  const formsP = Promise.all(
+    transforms.map((n) =>
+      guard('U.GG formes', () =>
+        ugg(mode.ugg!, n * 100000 + req.champKey, req.version, 'ct-overview')
+      ).then((r) => (r ? { transform: n, ...r } : null))
+    )
+  )
   const [u, o, m, a] = await Promise.all([
     mode.ugg ? guard('U.GG', () => ugg(mode.ugg!, req.champKey, req.version)) : null,
     mode.opgg ? guard('OP.GG', () => opgg(mode.opgg!, req.champId)) : null,
@@ -237,5 +255,6 @@ export async function getModeSources(req: ModeSourcesRequest): Promise<ModeSourc
       : null,
     mode.augments ? guard('CommunityDragon', augments) : null
   ])
-  return { ugg: u, opgg: o, mayhem: m, augments: a, errors }
+  const forms = (await formsP).filter((f): f is NonNullable<typeof f> => !!f)
+  return { ugg: u, opgg: o, mayhem: m, augments: a, forms: forms.length ? forms : null, errors }
 }

@@ -1,5 +1,6 @@
 import type { LivePlayer } from '../../../shared/types'
-import type { BuildVariant, JunglerBuild, SituationContext } from '../data/junglers'
+import type { BuildVariant, FormKey, JunglerBuild, SituationContext } from '../data/junglers'
+import { forecastForm, formFromItems, formInfo, type FormForecast, type FormInfo } from './forms'
 import type { ItemCounters } from './catalog'
 import { baseItemId, type ChampInfo, type GameData, type ItemInfo } from './gameData'
 import { FOE_TRAIT_LABEL } from './itemTraits'
@@ -21,6 +22,21 @@ export interface VariantOption {
   estimate: number
 }
 
+/** Forme suivie d'un champion à formes (Kayn), et comment elle a été retenue. */
+export interface FormChoice {
+  key: FormKey
+  info: FormInfo
+  /**
+   * game : forme prise dans la partie (bilan) ; manual : choisie par le joueur ; items : révélée
+   * par un objet acheté ; forecast : prévue d'après les adversaires ; played : la plus jouée
+   * (adversaires encore inconnus).
+   */
+  source: 'game' | 'manual' | 'items' | 'forecast' | 'played'
+  forecast: FormForecast | null
+  /** Objet acheté qui a révélé la forme. */
+  item: ItemInfo | null
+}
+
 export interface VariantChoice {
   /** Build à suivre (celui du champion, avec le cœur, les runes et les options de la famille). */
   build: JunglerBuild
@@ -30,6 +46,8 @@ export interface VariantChoice {
   /** Famille imposée par les achats déjà faits. */
   locked: boolean
   reason: string | null
+  /** Champion à formes : forme suivie (le build est celui de cette forme). */
+  form: FormChoice | null
 }
 
 /**
@@ -193,6 +211,111 @@ const asBuild = (build: JunglerBuild, v: BuildVariant): JunglerBuild => ({
   winRate: v.winRate
 })
 
+/**
+ * Champion à formes (Kayn) : le build suit la forme. Dans l'ordre : forme prise dans la partie
+ * (bilan), choisie par le joueur, révélée par un objet acheté, prévue d'après les adversaires,
+ * sinon la plus jouée.
+ */
+function chooseForm(
+  gd: GameData,
+  build: JunglerBuild,
+  variants: BuildVariant[],
+  threat: ThreatProfile,
+  me: LivePlayer | null,
+  priors: Priors,
+  opts: FormOptions
+): VariantChoice {
+  const prior = build.winRate ?? 0.5
+  const forecast = forecastForm(
+    build.id,
+    threat.enemies.map((e) => e.champ),
+    build.forms
+  )
+  const byItems = me
+    ? formFromItems(
+        gd,
+        variants,
+        me.items.map((i) => i.itemID)
+      )
+    : null
+  let key: FormKey
+  let source: FormChoice['source']
+  if (opts.played) {
+    key = opts.played
+    source = 'game'
+  } else if (opts.manual) {
+    key = opts.manual
+    source = 'manual'
+  } else if (byItems) {
+    key = byItems.form
+    source = 'items'
+  } else if (forecast) {
+    key = (Object.entries(forecast.probs) as [FormKey, number][]).sort((a, b) => b[1] - a[1])[0][0]
+    source = 'forecast'
+  } else {
+    key = [...variants].sort((a, b) => b.share - a.share)[0].form!
+    source = 'played'
+  }
+  const chosenVariant = variants.find((v) => v.form === key) ?? variants[0]
+  const info = formInfo(build.id, chosenVariant.form!)
+  const options = variants
+    .map((v) => ({ variant: v, estimate: bayes(v.games, v.winRate, prior, priors.fam) }))
+    .sort((a, b) => (a.variant === chosenVariant ? -1 : b.variant === chosenVariant ? 1 : 0))
+  const p = forecast?.probs[chosenVariant.form!]
+  const reason =
+    source === 'game'
+      ? tr('forme prise dans la partie', 'form taken in the game')
+      : source === 'manual'
+        ? tr('forme choisie', 'form you picked')
+        : source === 'items'
+          ? tr(
+              `build commencé (${byItems!.item.label})`,
+              `build already started (${byItems!.item.label})`
+            )
+          : source === 'forecast' && forecast && p !== undefined
+            ? tr(
+                `probable à ${fmtPct(p)} : ${forecast.known - forecast.ranged} adversaire(s) de mêlée, ${forecast.ranged} à distance${forecast.known < 5 ? ` (${forecast.known} connus)` : ''}`,
+                `${fmtPct(p)} likely: ${forecast.known - forecast.ranged} melee, ${forecast.ranged} ranged opponent(s)${forecast.known < 5 ? ` (${forecast.known} known)` : ''}`
+              )
+            : tr(
+                `forme la plus jouée (${fmtPct(chosenVariant.share)}), adversaires encore inconnus`,
+                `most played form (${fmtPct(chosenVariant.share)}), opponents not known yet`
+              )
+  // Objets propres à l'autre forme : jamais proposés (les mesures d'objets suivants et les bottes
+  // selon la partie réunissent les deux formes : les bottes restent celles de la forme).
+  const own = new Set(
+    [...chosenVariant.core, ...chosenVariant.options, chosenVariant.boots].map((n) => norm(n))
+  )
+  const excludeItems = [
+    ...new Set(
+      variants
+        .filter((v) => v !== chosenVariant)
+        .flatMap((v) => [...v.core, ...v.options, v.boots])
+        .filter((n) => !own.has(norm(n)))
+    )
+  ]
+  return {
+    build: {
+      ...asBuild(build, chosenVariant),
+      excludeItems,
+      choiceLock: [...new Set([...(build.choiceLock ?? []), 'boots' as const])]
+    },
+    chosen: options[0],
+    options,
+    locked: source === 'game' || source === 'manual' || source === 'items',
+    reason,
+    form: info
+      ? { key: info.key, info, source, forecast, item: source === 'items' ? byItems!.item : null }
+      : null
+  }
+}
+
+/** Forme imposée : prise dans la partie (bilan) ou choisie par le joueur. */
+export interface FormOptions {
+  played?: FormKey | null
+  manual?: FormKey | null
+}
+
 export function chooseVariant(
   gd: GameData,
   build: JunglerBuild,
@@ -202,10 +325,14 @@ export function chooseVariant(
   tuning?: EngineTuning,
   priors: Priors = DEFAULT_PRIORS,
   /** Adversaire direct (jungler adverse, ou joueur d'en face sur la voie). */
-  opponent: ChampInfo | null = null
+  opponent: ChampInfo | null = null,
+  forms: FormOptions = {}
 ): VariantChoice {
   const variants = build.variants ?? []
-  if (variants.length < 2) return { build, chosen: null, options: [], locked: false, reason: null }
+  if (variants.length < 2)
+    return { build, chosen: null, options: [], locked: false, reason: null, form: null }
+  if (variants.some((v) => v.form))
+    return chooseForm(gd, build, variants, threat, me, priors, forms)
 
   const prior = build.winRate ?? 0.5
   const weights = { ...contextWeights(threat), ...laneWeights(threat, opponent) }
@@ -279,6 +406,7 @@ export function chooseVariant(
   if (started) {
     const chosen = options.find((o) => o.variant === started)!
     return {
+      form: null,
       build: asBuild(build, started),
       chosen,
       options,
@@ -291,6 +419,7 @@ export function chooseVariant(
   }
   const chosen = options[0]
   return {
+    form: null,
     build: asBuild(build, chosen.variant),
     chosen,
     options,

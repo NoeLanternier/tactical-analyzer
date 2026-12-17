@@ -68,8 +68,18 @@ export interface JunglerBuild {
   bracket?: 'master' | 'gold'
   /** Objets les plus construits et leur effet sur la victoire, par contexte adverse (méta distante). */
   situational?: Partial<Record<SituationContext, SituationalStats>>
-  /** Familles de build jouées en Master+ (même premier objet), si plusieurs ressortent. */
+  /**
+   * Familles de build jouées en Master+ (même premier objet), si plusieurs ressortent ; pour un
+   * champion à formes (Kayn), le build de chaque forme.
+   */
   variants?: BuildVariant[]
+  /** Champion à formes (Kayn) : forme prise selon les adversaires (méta distante). */
+  forms?: FormOdds
+  /**
+   * Objets à ne pas proposer : ceux du build de l'autre forme seulement (champion à formes ; les
+   * mesures d'objets suivants réunissent les deux formes).
+   */
+  excludeItems?: string[]
   /** Options courantes mesurées par contexte adverse (runes, bottes, familier, compétences). */
   choices?: BuildChoices
   /** Objet suivant (3e au 6e objet), mesuré à avance égale (méta distante, voir engine/nextItems). */
@@ -135,7 +145,26 @@ export interface BuildChoices {
 }
 
 /** Une famille de build d'un champion : tout ce qui change selon le premier objet. */
+/**
+ * Forme d'un champion à formes, enregistrée par Riot dans chaque partie : à ce jour seul Kayn,
+ * « slayer » (Rhaast, forme rouge) ou « assassin » (Assassin de l'ombre, forme bleue).
+ */
+export type FormKey = 'slayer' | 'assassin'
+
+/**
+ * Forme prise selon le nombre d'adversaires à distance (0 à 5) : forme → [parties, taux de
+ * victoire] (méta distante).
+ */
+export interface FormOdds {
+  byRanged: Partial<Record<number, Partial<Record<FormKey, [number, number]>>>>
+}
+
 export interface BuildVariant {
+  /**
+   * Forme du champion (Kayn) : la variante est alors le build de cette forme, et non une famille
+   * d'objets.
+   */
+  form?: FormKey
   /** Premier objet légendaire, qui identifie la famille (nom anglais). */
   key: string
   archetype: Archetype

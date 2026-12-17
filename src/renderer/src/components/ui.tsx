@@ -31,14 +31,15 @@ export function Chip({
   tone = 'slate'
 }: {
   children: ReactNode
-  tone?: 'slate' | 'blue' | 'red' | 'orange' | 'green'
+  tone?: 'slate' | 'blue' | 'red' | 'orange' | 'green' | 'sky'
 }): ReactElement {
   const tones = {
     slate: 'bg-slate-700/60 text-slate-300',
     blue: 'bg-lolblue/15 text-lolblue',
     red: 'bg-red-500/15 text-red-300',
     orange: 'bg-orange-500/15 text-orange-300',
-    green: 'bg-emerald-500/15 text-emerald-300'
+    green: 'bg-emerald-500/15 text-emerald-300',
+    sky: 'bg-sky-500/15 text-sky-300'
   }
   return (
     <span className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-semibold ${tones[tone]}`}>

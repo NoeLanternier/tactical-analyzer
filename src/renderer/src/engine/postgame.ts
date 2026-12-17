@@ -9,6 +9,7 @@ import { getBuild, type Benchmark, type Catalog } from './catalog'
 import { baseItemId, type ChampInfo, type GameData, type ItemInfo } from './gameData'
 import { buildItemPlan, type ItemPlan } from './items'
 import { chooseVariant } from './variants'
+import { formFromItems, formOfTransform } from './forms'
 import { adaptChoices } from './choices'
 import { tw } from './tuning'
 import { ROLES, defaultStart, roleFromPosition, type Lane, type Role } from './role'
@@ -16,6 +17,7 @@ import { gameTypeOf, queueKind, queueName, riftGame, type GameType } from '../..
 import { analyzeThreat } from './threat'
 import { zoneOf, type Zone } from './zones'
 import { SUMMONER_SPELLS } from '../data/spells'
+import type { FormKey } from '../data/junglers'
 import { fmtNumber, fmtPct, getLang, gold, tr } from '../../../shared/i18n'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -61,6 +63,8 @@ export interface FactPlayer {
   /** Sorts d'invocateur et clé de voûte (objets face aux sorts et runes adverses). */
   spells?: number[]
   keystone?: number
+  /** Forme prise (Kayn) : numéro Riot (championTransform : 1, 2), si l'historique le donne. */
+  form?: number
   /**
    * Statistiques détaillées de fin de partie (quêtes), présentes seulement si l'historique les
    * donne : voir EXTRA_STATS.
@@ -338,6 +342,9 @@ export function normalizeGame(
         const ks = num(s.perk0) || num(p.perks?.styles?.[0]?.selections?.[0]?.perk)
         return ks > 0 ? { keystone: ks } : {}
       })(),
+      ...(num(p.championTransform ?? s.championTransform) > 0
+        ? { form: num(p.championTransform ?? s.championTransform) }
+        : {}),
       ...extraStats(s)
     }
   })
@@ -926,6 +933,11 @@ export interface GameReport {
   hasTimeline: boolean
   /** Achats connus avec leur minutage (journal de partie). */
   hasItems: boolean
+  /**
+   * Champion à formes (Kayn) : forme prise, enregistrée par la partie ou révélée par les objets de
+   * fin de partie (null : inconnue, ou champion sans forme).
+   */
+  form: FormKey | null
 }
 
 /** Repères d'un jungler Master+ (remplacés par les vrais chiffres de la méta distante). */
@@ -1412,6 +1424,13 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
       : baseBuild
   const enemyKeys = foes.map((p) => p.champ)
   const allyKeys = allies.map((p) => p.champ)
+  // Champion à formes (Kayn) : la forme prise (historique), sinon celle que révèlent les objets de
+  // fin de partie ; le conseil de chaque moment est celui de cette forme.
+  const playedForm: FormKey | null =
+    formOfTransform(champ?.id, me.form) ??
+    (build?.variants?.some((v) => v.form)
+      ? (formFromItems(gd, build.variants, me.items)?.form ?? null)
+      : null)
   const directFoe = enemyJ ? (gd.champions.get(enemyJ.champ) ?? null) : null
   // Conseil de l'app à un instant de la partie, calculé comme en jeu : famille de build choisie
   // selon la partie (puis suivie une fois commencée), choix adaptés aux adversaires, objets face
@@ -1426,7 +1445,8 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
       catalog.itemCounters,
       catalog.tuning,
       catalog.priors,
-      directFoe
+      directFoe,
+      { played: playedForm }
     )
     const b = found?.generic
       ? variant.build
@@ -1939,7 +1959,8 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
     benchSource,
     benchNote: benchSource !== 'défaut' && catalog.benchNote ? tr(...catalog.benchNote) : null,
     hasTimeline,
-    hasItems
+    hasItems,
+    form: playedForm
   }
 }
 

@@ -26,6 +26,12 @@ counted.
   for your own team's damage profile. In game, each enemy's actual items progressively replace their usual
   profile (a lethality Miss Fortune is not treated as a crit threat), and the same goes for your allies;
   enemy summoner spells and keystones (shown by the Live Client Data API) count too.
+  Kayn's two forms (Rhaast, red, filled by damage to melee champions; Shadow Assassin, blue, by damage
+  to ranged champions) each get their own full build, computed from the games played in that form
+  (Riot records the form in every match). The app predicts the form from the enemy team (how many
+  enemies are ranged, as measured on collected games), follows it once you buy an item that belongs to
+  one form only, and lets you pick it with one click; the post-game review judges your purchases
+  against the build of the form you took.
   Summoner spells are suggested too, from your direct opponent's type (ranged or melee, AP or AD) and
   the game. Once the build is complete, the
   build panel can suggest replacing an item that no longer fits the game (sell value and missing gold

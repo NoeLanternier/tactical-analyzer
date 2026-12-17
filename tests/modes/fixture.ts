@@ -19,7 +19,9 @@ const CHAMPS = {
     Jinx: champ('Jinx', 222, ['Marksman']),
     Warwick: champ('Warwick', 19, ['Fighter']),
     Yuumi: champ('Yuumi', 350, ['Support']),
-    Kalista: champ('Kalista', 429, ['Marksman'])
+    Kalista: champ('Kalista', 429, ['Marksman']),
+    Kayn: champ('Kayn', 141, ['Fighter']),
+    Fiddlesticks: champ('Fiddlesticks', 9, ['Mage'])
   }
 }
 
@@ -119,7 +121,12 @@ const ITEMS = {
       gold: { total: 2900, purchasable: false }
     }),
     '3599': item('Kalista’s Black Spear', 0, RIFT_ARAM, { requiredChampion: 'Kalista' }),
-    '9999': item('Arena Only', 3000, [30])
+    '9999': item('Arena Only', 3000, [30]),
+    '3330': item('Scarecrow Effigy', 0, RIFT_ARAM, {
+      requiredChampion: 'FiddleSticks',
+      tags: ['Trinket']
+    }),
+    '3340': item('Stealth Ward', 0, RIFT_ARAM, { tags: ['Trinket'] })
   }
 }
 
@@ -136,6 +143,7 @@ export function makeGd(): GameData {
 }
 
 export const JINX = 222
+export const KAYN = 141
 export const WARWICK = 19
 
 /** Fichier U.GG compact (une région, un niveau, un poste). */

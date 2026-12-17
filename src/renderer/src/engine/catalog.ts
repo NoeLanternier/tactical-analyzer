@@ -13,8 +13,11 @@ import {
   type BootsTimingChoice,
   type SpellChoice,
   type RuneSpec,
-  type SituationContext
+  type SituationContext,
+  type FormKey,
+  type FormOdds
 } from '../data/junglers'
+import { isFormKey } from './forms'
 import type { Archetype } from '../data/items'
 import type { ChampInfo, GameData } from './gameData'
 import { norm } from './normalize'
@@ -290,6 +293,7 @@ export function mergeOverride(
         bracket,
         situational: parseSituational(b.situational, legacy),
         variants: parseVariants(b.variants),
+        forms: parseFormOdds(b.forms),
         choices: parseChoices(b.choices),
         next: parseNext(b.next)
       })
@@ -441,6 +445,7 @@ function parseVariants(raw: any): BuildVariant[] | undefined {
     const runeChoices = parseRuneChoices(v.runeChoices)
     const opp = parseOpp(v.opp)
     out.push({
+      ...(isFormKey(v.form) ? { form: v.form } : {}),
       ...(runeChoices ? { runeChoices } : {}),
       ...(opp ? { opp } : {}),
       key: v.key,
@@ -457,7 +462,27 @@ function parseVariants(raw: any): BuildVariant[] | undefined {
       contexts
     })
   }
+  // Formes (Kayn) : une variante par forme, toutes deux nécessaires.
+  const forms = out.filter((v) => v.form)
+  if (forms.length) return forms.length >= 2 && forms.length === out.length ? out : undefined
   return out.length >= 2 ? out : undefined
+}
+
+/** Forme prise selon le nombre d'adversaires à distance (Kayn). */
+function parseFormOdds(raw: any): FormOdds | undefined {
+  const rows = raw?.byRanged
+  if (!rows || typeof rows !== 'object') return undefined
+  const byRanged: FormOdds['byRanged'] = {}
+  for (const [n, row] of Object.entries<any>(rows)) {
+    const k = Number(n)
+    if (!Number.isInteger(k) || k < 0 || k > 5 || !row || typeof row !== 'object') continue
+    const cells: Partial<Record<FormKey, [number, number]>> = {}
+    for (const [form, cell] of Object.entries<any>(row))
+      if (isFormKey(form) && Array.isArray(cell) && num(cell[0]) !== null && num(cell[1]) !== null)
+        cells[form] = [cell[0], cell[1]]
+    if (Object.keys(cells).length) byRanged[k] = cells
+  }
+  return Object.keys(byRanged).length ? { byRanged } : undefined
 }
 
 /** Écarts face à l'adversaire direct : { champion: [parties, écart] }, écarts bornés à ±5 points. */

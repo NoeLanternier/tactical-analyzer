@@ -49,7 +49,7 @@ import { chooseVariant, type VariantChoice } from '../engine/variants'
 import { tw } from '../engine/tuning'
 import { chooseStart, type StartPlan } from '../engine/start'
 import { analyzeThreat, findMe, type ThreatProfile } from '../engine/threat'
-import { META_PATCH, type JunglerBuild } from '../data/junglers'
+import { META_PATCH, type FormKey, type JunglerBuild } from '../data/junglers'
 import { liveNudges, type Nudge } from '../engine/learning'
 import { DEFAULT_BENCH_BY_ROLE } from '../engine/postgame'
 import { useReview, type ReviewState } from './useReview'
@@ -118,8 +118,11 @@ export interface TactiqueState {
   genericBuild: boolean
   /** Départ conseillé et autres départs possibles (hors jungle). */
   startPlan: StartPlan | null
-  /** Famille de build choisie quand le champion en a plusieurs en Master+. */
+  /** Famille de build choisie quand le champion en a plusieurs en Master+ (forme pour Kayn). */
   variant: VariantChoice | null
+  /** Forme choisie par le joueur (champion à formes : Kayn), null : automatique. */
+  formPick: FormKey | null
+  setFormPick: (form: FormKey | null) => void
   /** Runes, bottes, familier ou compétences adaptés à la partie (et pourquoi). */
   choiceNotes: ChoiceNote[]
   /** Jungler adverse : combats par période et début de partie habituel (avant la partie). */
@@ -175,6 +178,7 @@ export function useTactique(): TactiqueState {
   const [draft, setDraft] = useState<DraftState>(EMPTY_DRAFT)
   const [live, setLive] = useState<LiveGameData | null>(null)
   const [queue, setQueue] = useState<GameQueue>(NO_QUEUE)
+  const [formPickState, setFormPickState] = useState<{ champ: number; form: FormKey } | null>(null)
   const [riot, setRiot] = useState<{ key: number; pages: RecommendedRunePage[] }>({
     key: 0,
     pages: []
@@ -217,6 +221,7 @@ export function useTactique(): TactiqueState {
       if (RESET_PHASES.includes(p)) {
         appliedRunes.current = ''
         appliedItemSet.current = ''
+        setFormPickState(null)
       }
       setPhase(p)
     }
@@ -489,7 +494,13 @@ export function useTactique(): TactiqueState {
       threat.enemies.map((e) => e.champ)
     )
   }, [catalog, threat, gd, live, liveMe])
+  // Forme choisie par le joueur (Kayn), pour ce champion seulement.
+  const formPick =
+    formPickState && champ && formPickState.champ === champ.key ? formPickState.form : null
+  const setFormPick = (form: FormKey | null): void =>
+    setFormPickState(form && champ ? { champ: champ.key, form } : null)
   // Famille de build (ex. crit ou létalité) : choisie selon la partie, puis suivie une fois commencée.
+  // Champion à formes (Kayn) : build de la forme choisie, révélée par les objets ou prévue.
   const variant = useMemo(
     () =>
       gd && baseBuild && threat
@@ -501,7 +512,8 @@ export function useTactique(): TactiqueState {
             catalog.itemCounters,
             catalog.tuning,
             catalog.priors,
-            enemyJungler
+            enemyJungler,
+            { manual: formPick }
           )
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lang : les textes calculés suivent la langue
@@ -514,6 +526,7 @@ export function useTactique(): TactiqueState {
       catalog.tuning,
       catalog.priors,
       enemyJungler,
+      formPick,
       lang
     ]
   )
@@ -782,6 +795,8 @@ export function useTactique(): TactiqueState {
     genericBuild,
     startPlan,
     variant,
+    formPick,
+    setFormPick,
     choiceNotes: adapted?.notes ?? [],
     matchup,
     me,

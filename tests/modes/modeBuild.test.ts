@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   augmentIcon,
   condenseModeBuild,
+  modeFormFromItems,
   modeItemSet,
   modeRunePayload,
   parseOpgg,
@@ -12,7 +13,7 @@ import {
 import { modeOf, previousPatch, statsPatch } from '../../src/shared/gameModes'
 import type { ModeSources } from '../../src/shared/types'
 import { setLang } from '../../src/shared/i18n'
-import { AUGMENTS, JINX, WARWICK, makeGd, opggJinx, uggFile, uggJinx } from './fixture'
+import { AUGMENTS, JINX, KAYN, WARWICK, makeGd, opggJinx, uggFile, uggJinx } from './fixture'
 
 // Builds des modes : lecture des deux sites, mise en commun, corrections avec les données du jeu.
 
@@ -334,4 +335,66 @@ test('composants et bottes rarement achetées : hors du build', () => {
     b.later.map((l) => l.id),
     [3036, 3094, 3072]
   )
+})
+
+test('Kayn : un build par forme (U.GG), en plus du build commun', () => {
+  // Rhaast : Estropieur, Sandales de Mercure, Lame du roi déchu ; Assassin : Salutations de Dominik,
+  // Jambières du berzerker, Lame d'infini.
+  const form = (core: number[], later: number[], games: number): unknown[] => {
+    const d = uggJinx({ games })
+    d[3] = [games / 4, games / 8, core]
+    d[5] = [[[later[0], 50, 100]], [[later[1], 40, 80]], [], [], [], []]
+    return d
+  }
+  const src = sources({
+    forms: [
+      { transform: 1, patch: '16_24', data: uggFile(form([6631, 3111, 3153], [3072, 3085], 2000)) },
+      { transform: 2, patch: '16_24', data: uggFile(form([3036, 3006, 3031], [3094, 3032], 1500)) }
+    ]
+  })
+  const b = condenseModeBuild(gd, 'aram', KAYN, src)
+  assert.deepEqual(
+    b.forms?.map((f) => f.key),
+    ['slayer', 'assassin']
+  )
+  const [red, blue] = b.forms!.map((f) => f.build)
+  assert.deepEqual(
+    red.sources.map((s) => [s.name, s.games]),
+    [['U.GG', 2000]]
+  )
+  assert.equal(red.boots?.id, 3111)
+  assert.deepEqual(
+    red.core.slice(0, 2).map((c) => c.id),
+    [6631, 3153]
+  )
+  assert.equal(blue.boots?.id, 3006)
+  assert.deepEqual(
+    blue.core.slice(0, 2).map((c) => c.id),
+    [3036, 3031]
+  )
+  assert.deepEqual(red.missing, [])
+  // Le build commun reste celui des deux sites.
+  assert.deepEqual(
+    b.sources.map((s) => s.name),
+    ['U.GG', 'OP.GG']
+  )
+  // Forme révélée par un objet propre à une forme.
+  assert.equal(modeFormFromItems(gd, b.forms!, [3153]), 'slayer')
+  assert.equal(modeFormFromItems(gd, b.forms!, [3036, 3031]), 'assassin')
+  assert.equal(modeFormFromItems(gd, b.forms!, [2003]), null)
+  assert.equal(modeFormFromItems(gd, b.forms!, [3153, 3036]), null)
+  // Une seule forme lue : pas de builds par forme.
+  const one = condenseModeBuild(gd, 'aram', KAYN, { ...src, forms: src.forms!.slice(0, 1) })
+  assert.equal(one.forms, undefined)
+  // Champion sans formes : les statistiques de forme sont ignorées.
+  assert.equal(condenseModeBuild(gd, 'aram', JINX, src).forms, undefined)
+})
+
+test('objets réservés (casse de Data Dragon) et balises hors du build', () => {
+  const op = opggJinx().replace(
+    'CoreItems([1038,2003,2003],3000,1500)',
+    'CoreItems([1038,2003,3330,3340],3000,1500)'
+  )
+  const b = condenseModeBuild(gd, 'aram', 9, sources({ ugg: null, opgg: { text: op } }))
+  assert.deepEqual(b.start?.value, [1038, 2003])
 })

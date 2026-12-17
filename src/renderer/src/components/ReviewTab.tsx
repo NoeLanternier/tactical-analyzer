@@ -13,6 +13,7 @@ import type { TactiqueState } from '../hooks/useTactique'
 import type { QuestsState } from '../hooks/useQuests'
 import { QuestsInGame } from './QuestLog'
 import { champIcon } from '../engine/gameData'
+import { formInfo, formName } from '../engine/forms'
 import { categoryLabel, tipFor, type Category, type GameReport } from '../engine/postgame'
 import { fmtNumber, fmtPct, getLang, tr } from '../../../shared/i18n'
 import { computeLearning, type Learning } from '../engine/learning'
@@ -150,6 +151,11 @@ function ReportView({
                 {r.win ? tr('Victoire', 'Victory') : tr('Défaite', 'Defeat')}
               </Chip>
               <Chip>{roleLabel(r.role)}</Chip>
+              {(() => {
+                // Champion à formes (Kayn) : forme prise dans la partie.
+                const f = r.form ? formInfo(r.champ?.id, r.form) : null
+                return f ? <Chip tone={f.tone === 'red' ? 'red' : 'sky'}>{formName(f)}</Chip> : null
+              })()}
               {r.queue !== roleLabel(r.role) && <Chip tone="blue">{r.queue}</Chip>}
             </div>
             <div className="text-[11px] text-slate-400">

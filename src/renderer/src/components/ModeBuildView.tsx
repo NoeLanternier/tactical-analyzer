@@ -10,6 +10,9 @@ import { shardName } from '../engine/runes'
 import { SUMMONER_SPELLS, spellName } from '../data/spells'
 import { Card, Chip, ItemIcon, RuneIcon } from './ui'
 import { SyncBadge } from './BuildTab'
+import { FormButtons } from './FormPicker'
+import { FORM_TONE } from './formTone'
+import { formInfo, formLabel, formName } from '../engine/forms'
 
 // Build des modes hors Faille (édition personnelle) : U.GG et OP.GG mis en commun et corrigés.
 
@@ -216,6 +219,58 @@ function Augments({ b }: { b: ModeBuild }): ReactElement {
   )
 }
 
+/** Champion à formes (Kayn) : forme suivie, et boutons pour choisir l'autre. */
+function FormCard({ t, m }: { t: TactiqueState; m: ModeBuildState }): ReactElement | null {
+  const f = m.form
+  const info = f ? formInfo(t.champ?.id, f.key) : null
+  if (!f || !info) return null
+  const tone = FORM_TONE[info.tone]
+  const p = f.forecast?.probs[f.key]
+  const reason =
+    f.source === 'manual'
+      ? tr('forme choisie', 'form you picked')
+      : f.source === 'items'
+        ? tr('révélée par tes objets', 'revealed by your items')
+        : f.source === 'forecast' && f.forecast && p !== undefined
+          ? tr(
+              `probable à ${fmtPct(p)} : ${f.forecast.known - f.forecast.ranged} adversaire(s) de mêlée, ${f.forecast.ranged} à distance`,
+              `${fmtPct(p)} likely: ${f.forecast.known - f.forecast.ranged} melee, ${f.forecast.ranged} ranged opponent(s)`
+            )
+          : tr(
+              `la plus jouée dans ce mode (${fmtPct(f.shares[f.key] ?? 0)}), adversaires pas encore connus`,
+              `most played in this mode (${fmtPct(f.shares[f.key] ?? 0)}), opponents not known yet`
+            )
+  return (
+    <div className={`rounded border p-2 ${tone.box}`}>
+      <div className="flex items-center gap-1.5 text-[11px] text-slate-100">
+        <span className={`h-2 w-2 shrink-0 rounded-full ${tone.dot}`} />
+        <span className="truncate">
+          {tr('Forme', 'Form')} <b className={tone.text}>{formLabel(info)}</b>
+        </span>
+        {(f.source === 'manual' || f.source === 'items') && (
+          <Chip tone="green">{tr('suivie', 'locked')}</Chip>
+        )}
+      </div>
+      <div className="truncate text-[10px] text-slate-400">{reason}</div>
+      <div className="mt-1.5">
+        <FormButtons
+          champId={t.champ?.id}
+          current={f.key}
+          picked={t.formPick}
+          probs={f.forecast?.probs}
+          onPick={t.setFormPick}
+        />
+      </div>
+      <div className="mt-1 text-[9px] leading-snug text-slate-500">
+        {tr(
+          `${formName(info)} se remplit par les ${info.fill[0]}. Build de cette forme d'après U.GG (OP.GG ne sépare pas les deux formes).`,
+          `${formName(info)} fills from ${info.fill[1]}. Build for this form from U.GG (OP.GG doesn't split the two forms).`
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function ModeBuildView({ t, m }: { t: TactiqueState; m: ModeBuildState }): ReactElement {
   const gd = t.gd!
   const mode = m.mode ? GAME_MODES[m.mode] : null
@@ -280,7 +335,7 @@ export function ModeBuildView({ t, m }: { t: TactiqueState; m: ModeBuildState })
             ))}
           </div>
         )}
-        {b && b.sources.length === 1 && (
+        {b && b.sources.length === 1 && !m.form && (
           <p className="mt-1.5 text-[10px] leading-snug text-slate-400">
             {tr(
               'Une seule source pour ce mode : build repris d’elle, corrigé avec les données du jeu.',
@@ -289,6 +344,8 @@ export function ModeBuildView({ t, m }: { t: TactiqueState; m: ModeBuildState })
           </p>
         )}
       </Card>
+
+      {m.form && <FormCard t={t} m={m} />}
 
       {empty && (
         <p className="rounded bg-orange-500/10 px-2 py-1.5 text-[11px] leading-snug text-orange-200">

@@ -563,6 +563,10 @@ export function buildItemPlan(
     else if (!it && build.options.includes(name)) unresolved.push(name)
   }
   for (const c of core) pool.delete(c.id)
+  // Champion à formes : objets propres à l'autre forme écartés.
+  const excluded = new Set((build.excludeItems ?? []).map(norm))
+  const allowed = (it: ItemInfo): boolean => !excluded.has(norm(it.name))
+  for (const [id, it] of pool) if (!allowed(it)) pool.delete(id)
   // Objet suivant mesuré pour ce champion : les objets réellement achetés du 3e au 6e rang.
   const nextStats = build.next && build.next.n >= NEXT_MIN_GAMES ? build.next : undefined
   const nextKey = new Map<string, string>()
@@ -575,7 +579,8 @@ export function buildItemPlan(
       nextKey.set(norm(k), k)
     for (const k of Object.keys(nextStats.base)) {
       const it = gd.itemsByName.get(norm(k))
-      if (it && it.isLegendary && !core.some((c) => c.id === it.id)) pool.set(it.id, it)
+      if (it && it.isLegendary && allowed(it) && !core.some((c) => c.id === it.id))
+        pool.set(it.id, it)
     }
   }
 
