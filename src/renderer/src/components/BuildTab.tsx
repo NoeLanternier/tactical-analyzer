@@ -11,6 +11,7 @@ import { levelName } from '../engine/metaLevel'
 import { roleLabel } from '../engine/role'
 import { spellName } from '../data/spells'
 import { formLabel, formName } from '../engine/forms'
+import type { FormKey } from '../data/junglers'
 import { FormButtons } from './FormPicker'
 import { FORM_TONE } from './formTone'
 
@@ -43,10 +44,110 @@ export function FormCard({ t }: { t: TactiqueState }): ReactElement | null {
   const form = choice?.form
   if (!choice?.chosen || !form || !t.gd) return null
   const gd = t.gd
+  const probs = form.forecast?.probs
+  const buttons = (current: FormKey | null): ReactElement => (
+    <div className="mt-1.5">
+      <FormButtons
+        champId={t.champ?.id}
+        current={current}
+        picked={t.formPick}
+        probs={probs}
+        onPick={t.setFormPick}
+      />
+    </div>
+  )
+
+  // Forme pas encore prise : départ et 1er objet communs, puis la suite de chaque forme.
+  if (form.pending) {
+    const item = (n: string): ItemInfo | undefined => gd.itemsByName.get(norm(n))
+    const common = form.firstCommon ? item(form.firstCommon) : undefined
+    const commonKey = form.firstCommon ? norm(form.firstCommon) : null
+    const probable = form.branches[0]
+    const f = form.forecast
+    return (
+      <div className="rounded border border-white/10 bg-white/[0.04] p-2">
+        <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-100">
+          <b>{tr('Forme pas encore prise', 'Form not taken yet')}</b>
+          <span className={FORM_TONE[probable.info.tone].text}>
+            · {formName(probable.info)}{' '}
+            {probable.prob !== null
+              ? tr(`probable à ${fmtPct(probable.prob)}`, `${fmtPct(probable.prob)} likely`)
+              : tr('la plus jouée', 'most played')}
+          </span>
+        </div>
+        <div className="text-[10px] leading-snug text-slate-400">
+          {f
+            ? tr(
+                `${f.known - f.ranged} adversaire(s) de mêlée, ${f.ranged} à distance${f.known < 5 ? ` (${f.known} connus)` : ''}`,
+                `${f.known - f.ranged} melee, ${f.ranged} ranged opponent(s)${f.known < 5 ? ` (${f.known} known)` : ''}`
+              )
+            : tr('adversaires pas encore connus', 'opponents not known yet')}{' '}
+          ·{' '}
+          {tr(
+            'runes de cette forme (choisies avant la partie)',
+            'runes of this form (set before the game)'
+          )}
+        </div>
+        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-300">
+          {common ? (
+            <>
+              {tr('Départ et 1er objet communs', 'Shared start and 1st item')}
+              <ItemIcon item={common} version={gd.version} size={22} />
+            </>
+          ) : (
+            tr(
+              'Départ commun ; 1er objet selon la forme',
+              'Shared start; 1st item depends on the form'
+            )
+          )}
+        </div>
+        {form.branches.map((b) => {
+          const tone = FORM_TONE[b.info.tone]
+          const list = [...b.core.filter((n) => norm(n) !== commonKey), b.boots]
+            .map(item)
+            .filter((i): i is ItemInfo => !!i)
+          return (
+            <div
+              key={b.key}
+              className={`mt-1 flex items-center gap-1.5 rounded border px-1.5 py-1 ${b === probable ? tone.box : 'border-white/10'}`}
+            >
+              <span className={`h-2 w-2 shrink-0 rounded-full ${tone.dot}`} />
+              <span
+                className={`w-[124px] shrink-0 truncate text-[10px] font-semibold ${tone.text}`}
+              >
+                {tr('Si', 'If')} {formName(b.info)}
+              </span>
+              <div className="flex flex-wrap gap-0.5">
+                {list.map((it) => (
+                  <ItemIcon key={it.id} item={it} version={gd.version} size={22} />
+                ))}
+              </div>
+            </div>
+          )
+        })}
+        {buttons(null)}
+        <div className="mt-1 text-[9px] leading-snug text-slate-500">
+          {form.branches
+            .map((b) =>
+              tr(
+                `${formName(b.info)} : ${b.info.fill[0]}`,
+                `${formName(b.info)}: ${b.info.fill[1]}`
+              )
+            )
+            .join(' · ')}
+          .{' '}
+          {tr(
+            'Une fois transformé, clique ta forme : tout le build la suit (un objet d’une seule forme suffit aussi). Les deux suites sont dans la boutique.',
+            'Once transformed, click your form: the whole build follows it (buying an item of one form only works too). Both paths are in the shop.'
+          )}
+        </div>
+      </div>
+    )
+  }
+
   const tone = FORM_TONE[form.info.tone]
   const chosen = choice.chosen.variant
   const first = gd.itemsByName.get(norm(chosen.key))
-  const probs = form.forecast?.probs
   return (
     <div className={`rounded border p-2 ${tone.box}`}>
       <div className="flex items-center gap-2">
@@ -62,15 +163,7 @@ export function FormCard({ t }: { t: TactiqueState }): ReactElement | null {
         </div>
         {choice.locked && <Chip tone="green">{tr('suivie', 'locked')}</Chip>}
       </div>
-      <div className="mt-1.5">
-        <FormButtons
-          champId={t.champ?.id}
-          current={form.key}
-          picked={t.formPick}
-          probs={probs}
-          onPick={t.setFormPick}
-        />
-      </div>
+      {buttons(form.key)}
       <div className="mt-1 text-[9px] leading-snug text-slate-500">
         {tr(
           `${formName(form.info)} se remplit par les ${form.info.fill[0]}`,
@@ -399,6 +492,10 @@ function QueueNotice({ t }: { t: TactiqueState }): ReactElement | null {
 
 export function BuildTab({ t }: { t: TactiqueState }): ReactElement | null {
   const { gd, champ, build, runePage, plan, live } = t
+  // Champion à formes, forme pas encore prise : objets de la seule forme probable signalés.
+  const pendingForm = t.variant?.form?.pending ? t.variant.form : null
+  const formOnly = pendingForm ? new Set(pendingForm.branches[0].only.map(norm)) : null
+  const formOnlyTone = pendingForm?.branches[0].info.tone === 'red' ? 'red' : 'sky'
   if (!gd) return null
 
   if (!champ || !build) {
@@ -663,6 +760,11 @@ export function BuildTab({ t }: { t: TactiqueState }): ReactElement | null {
                       <span className="text-[9px] uppercase tracking-wider text-slate-500">
                         {KIND_LABEL[s.kind] ? tr(...KIND_LABEL[s.kind]) : s.kind}
                       </span>
+                      {formOnly?.has(norm(s.item.name)) && (
+                        <Chip tone={formOnlyTone}>
+                          {tr('si', 'if')} {formName(t.variant!.form!.branches[0].info)}
+                        </Chip>
+                      )}
                       {s.reason && (
                         <Chip tone={s.swapped ? 'red' : s.kind === 'antiheal' ? 'orange' : 'blue'}>
                           {s.swapped ? `${tr('priorité', 'priority')} · ${s.reason}` : s.reason}

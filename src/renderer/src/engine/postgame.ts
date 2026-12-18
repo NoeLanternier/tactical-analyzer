@@ -1446,7 +1446,16 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
       catalog.tuning,
       catalog.priors,
       directFoe,
-      { played: playedForm }
+      // Champion à formes : achats minutés, avant le 1er objet légendaire (forme pas encore prise,
+      // en général) : conseil commun aux deux formes ; ensuite (et sans minutage, build final
+      // comparé), le build de la forme prise.
+      {
+        played:
+          !hasItems ||
+          meLive?.items.some((i) => gd.items.get(baseItemId(gd, i.itemID))?.isLegendary)
+            ? playedForm
+            : null
+      }
     )
     const b = found?.generic
       ? variant.build

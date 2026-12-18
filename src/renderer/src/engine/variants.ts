@@ -35,6 +35,31 @@ export interface FormChoice {
   forecast: FormForecast | null
   /** Objet acheté qui a révélé la forme. */
   item: ItemInfo | null
+  /**
+   * Forme pas encore prise (seulement prévue, ou la plus jouée) : le départ et le 1er objet restent
+   * communs quand un objet convient aux deux formes, et les deux suites sont proposées ; seules les
+   * runes, choisies avant la partie, suivent la forme probable.
+   */
+  pending: boolean
+  /** 1er objet qui convient aux deux formes (null : il dépend de la forme). */
+  firstCommon: string | null
+  /** Suite de chaque forme, la forme suivie d'abord. */
+  branches: FormBranch[]
+}
+
+/** Build d'une forme, pour l'afficher à côté de l'autre et le mettre dans la boutique. */
+export interface FormBranch {
+  key: FormKey
+  info: FormInfo
+  /** Probabilité prévue (null : adversaires inconnus). */
+  prob: number | null
+  core: string[]
+  boots: string
+  options: string[]
+  /** Objets qui ne sont que dans le build de cette forme (noms anglais). */
+  only: string[]
+  games: number
+  winRate: number
 }
 
 export interface VariantChoice {
@@ -281,6 +306,46 @@ function chooseForm(
                 `forme la plus jouée (${fmtPct(chosenVariant.share)}), adversaires encore inconnus`,
                 `most played form (${fmtPct(chosenVariant.share)}), opponents not known yet`
               )
+  // Forme pas encore prise : le 1er objet reste commun s'il en existe un qui convient aux deux
+  // formes (le même 1er objet, sinon le 1er objet de toutes les parties s'il est dans les deux
+  // builds) ; la suite est celle de la forme probable, l'autre est proposée à côté.
+  const pending = source === 'forecast' || source === 'played'
+  const itemsOf = (v: BuildVariant): string[] => [...v.core, ...v.options, v.boots]
+  const inBuild = (v: BuildVariant, n: string): boolean =>
+    [...v.core, ...v.options].some((x) => norm(x) === norm(n))
+  const firstCommon = variants.every((v) => norm(v.core[0]) === norm(variants[0].core[0]))
+    ? variants[0].core[0]
+    : variants.every((v) => inBuild(v, build.core[0]))
+      ? build.core[0]
+      : null
+  let core = chosenVariant.core
+  if (pending && firstCommon && norm(core[0]) !== norm(firstCommon)) {
+    const rest = [...chosenVariant.core, ...chosenVariant.options].filter(
+      (n) => norm(n) !== norm(firstCommon)
+    )
+    core = [firstCommon, rest[0], rest[1]] as [string, string, string]
+  }
+  const branches: FormBranch[] = [...variants]
+    .sort((a, b) => (a === chosenVariant ? -1 : b === chosenVariant ? 1 : 0))
+    .map((v) => {
+      const others = new Set(
+        variants
+          .filter((x) => x !== v)
+          .flatMap(itemsOf)
+          .map((n) => norm(n))
+      )
+      return {
+        key: v.form!,
+        info: formInfo(build.id, v.form!)!,
+        prob: forecast?.probs[v.form!] ?? null,
+        core: v.core,
+        boots: v.boots,
+        options: v.options,
+        only: [...new Set(itemsOf(v).filter((n) => !others.has(norm(n))))],
+        games: v.games,
+        winRate: v.winRate
+      }
+    })
   // Objets propres à l'autre forme : jamais proposés (les mesures d'objets suivants et les bottes
   // selon la partie réunissent les deux formes : les bottes restent celles de la forme).
   const own = new Set(
@@ -297,6 +362,7 @@ function chooseForm(
   return {
     build: {
       ...asBuild(build, chosenVariant),
+      core: core as [string, string, string],
       excludeItems,
       choiceLock: [...new Set([...(build.choiceLock ?? []), 'boots' as const])]
     },
@@ -305,7 +371,16 @@ function chooseForm(
     locked: source === 'game' || source === 'manual' || source === 'items',
     reason,
     form: info
-      ? { key: info.key, info, source, forecast, item: source === 'items' ? byItems!.item : null }
+      ? {
+          key: info.key,
+          info,
+          source,
+          forecast,
+          item: source === 'items' ? byItems!.item : null,
+          pending,
+          firstCommon,
+          branches
+        }
       : null
   }
 }

@@ -2,8 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   augmentIcon,
+  commonFirstItem,
   condenseModeBuild,
   modeFormFromItems,
+  withCommonFirst,
   modeItemSet,
   modeRunePayload,
   parseOpgg,
@@ -397,4 +399,46 @@ test('objets réservés (casse de Data Dragon) et balises hors du build', () => 
   )
   const b = condenseModeBuild(gd, 'aram', 9, sources({ ugg: null, opgg: { text: op } }))
   assert.deepEqual(b.start?.value, [1038, 2003])
+})
+
+test('Kayn, forme pas encore prise : 1er objet commun, les deux suites dans la boutique', () => {
+  const form = (core: number[], later: number[]): unknown[] => {
+    const d = uggJinx({ games: 2000 })
+    d[3] = [500, 260, core]
+    d[5] = [[[later[0], 50, 100]], [[later[1], 40, 80]], [], [], [], []]
+    return d
+  }
+  // Rhaast : Estropieur d'abord ; Assassin : Salutations d'abord ; Flèches des Yun Tal (1er objet
+  // du build commun) dans les deux.
+  const src = sources({
+    forms: [
+      { transform: 1, patch: '16_24', data: uggFile(form([6631, 3111, 3153], [3032, 3085])) },
+      { transform: 2, patch: '16_24', data: uggFile(form([3036, 3006, 3031], [3032, 3094])) }
+    ]
+  })
+  const b = condenseModeBuild(gd, 'aram', KAYN, src)
+  assert.equal(b.core[0].id, 3032)
+  const first = commonFirstItem(b, b.forms!)
+  assert.equal(first, 3032)
+  const red = withCommonFirst(b.forms![0].build, first)
+  assert.deepEqual(
+    red.core.map((c) => c.id),
+    [3032, 6631, 3153]
+  )
+  assert.ok(!red.later.some((l) => l.id === 3032))
+  // Le même 1er objet pour les deux formes : commun d'office.
+  assert.equal(commonFirstItem(b, [b.forms![0], b.forms![0]]), 6631)
+  // Boutique : plan de la forme probable, puis la suite de chaque forme (sans le 1er objet commun).
+  const set = modeItemSet(
+    red,
+    'Kayn',
+    b.forms!.map((f) => ({ label: f.key, build: f.build })),
+    first
+  )!
+  const blocks = Object.fromEntries(
+    set.blocks.map((x) => [x.type, x.items.map((i) => Number(i.id))])
+  )
+  assert.deepEqual(blocks['Suite slayer'].slice(0, 3), [6631, 3153, 3111])
+  assert.deepEqual(blocks['Suite assassin'].slice(0, 3), [3036, 3031, 3006])
+  assert.ok(!blocks['Suite slayer'].includes(3032))
 })

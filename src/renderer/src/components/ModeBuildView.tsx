@@ -125,7 +125,19 @@ function Runes({ gd, b, m }: { gd: GameData; b: ModeBuild; m: ModeBuildState }):
   )
 }
 
-function Items({ gd, b, m }: { gd: GameData; b: ModeBuild; m: ModeBuildState }): ReactElement {
+function Items({
+  gd,
+  b,
+  m,
+  champId
+}: {
+  gd: GameData
+  b: ModeBuild
+  m: ModeBuildState
+  champId?: string
+}): ReactElement {
+  // Forme pas encore prise : suite de la forme probable.
+  const pendingInfo = m.form?.pending ? formInfo(champId, m.form.branches[0].key) : null
   const order = [
     ...b.core.map((c) => ({ ...c, kind: 'core' })),
     ...(b.boots ? [{ ...b.boots, kind: 'boots' }] : []),
@@ -133,7 +145,11 @@ function Items({ gd, b, m }: { gd: GameData; b: ModeBuild; m: ModeBuildState }):
   ]
   return (
     <Card
-      title={tr('Objets', 'Items')}
+      title={
+        pendingInfo
+          ? `${tr('Objets', 'Items')} · ${tr('suite si', 'then if')} ${formName(pendingInfo)}`
+          : tr('Objets', 'Items')
+      }
       right={
         <div className="flex items-center gap-1.5">
           <SyncBadge sync={m.itemSetSync} okText={tr('dans la boutique', 'in the shop')} />
@@ -224,6 +240,94 @@ function FormCard({ t, m }: { t: TactiqueState; m: ModeBuildState }): ReactEleme
   const f = m.form
   const info = f ? formInfo(t.champ?.id, f.key) : null
   if (!f || !info) return null
+  // Forme pas encore prise : 1er objet commun, puis la suite de chaque forme.
+  if (f.pending) {
+    const probable = f.branches[0]
+    const pInfo = formInfo(t.champ?.id, probable.key)!
+    const p0 = f.forecast?.probs[probable.key]
+    const common = f.firstCommon ? t.gd!.items.get(f.firstCommon) : undefined
+    return (
+      <div className="rounded border border-white/10 bg-white/[0.04] p-2">
+        <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-100">
+          <b>{tr('Forme pas encore prise', 'Form not taken yet')}</b>
+          <span className={FORM_TONE[pInfo.tone].text}>
+            · {formName(pInfo)}{' '}
+            {p0 !== undefined
+              ? tr(`probable à ${fmtPct(p0)}`, `${fmtPct(p0)} likely`)
+              : tr(
+                  `la plus jouée (${fmtPct(f.shares[probable.key] ?? 0)})`,
+                  `most played (${fmtPct(f.shares[probable.key] ?? 0)})`
+                )}
+          </span>
+        </div>
+        <div className="text-[10px] leading-snug text-slate-400">
+          {f.forecast
+            ? tr(
+                `${f.forecast.known - f.forecast.ranged} adversaire(s) de mêlée, ${f.forecast.ranged} à distance`,
+                `${f.forecast.known - f.forecast.ranged} melee, ${f.forecast.ranged} ranged opponent(s)`
+              )
+            : tr('adversaires pas encore connus', 'opponents not known yet')}{' '}
+          ·{' '}
+          {tr(
+            'runes de cette forme (choisies avant la partie)',
+            'runes of this form (set before the game)'
+          )}
+        </div>
+        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-300">
+          {common ? (
+            <>
+              {tr('1er objet commun', 'Shared 1st item')}
+              <ItemIcon item={common} version={t.gd!.version} size={22} />
+            </>
+          ) : (
+            tr('1er objet selon la forme', '1st item depends on the form')
+          )}
+        </div>
+        {f.branches.map((br) => {
+          const bi = formInfo(t.champ?.id, br.key)!
+          const tone = FORM_TONE[bi.tone]
+          const ids = [
+            ...br.build.core.map((c) => c.id).filter((id) => id !== f.firstCommon),
+            ...(br.build.boots ? [br.build.boots.id] : [])
+          ]
+          return (
+            <div
+              key={br.key}
+              className={`mt-1 flex items-center gap-1.5 rounded border px-1.5 py-1 ${br === probable ? tone.box : 'border-white/10'}`}
+            >
+              <span className={`h-2 w-2 shrink-0 rounded-full ${tone.dot}`} />
+              <span
+                className={`w-[124px] shrink-0 truncate text-[10px] font-semibold ${tone.text}`}
+              >
+                {tr('Si', 'If')} {formName(bi)}
+              </span>
+              <div className="flex flex-wrap gap-0.5">
+                {ids.map((id) => (
+                  <Item key={id} gd={t.gd!} id={id} size={22} />
+                ))}
+              </div>
+            </div>
+          )
+        })}
+        <div className="mt-1.5">
+          <FormButtons
+            champId={t.champ?.id}
+            current={null}
+            picked={t.formPick}
+            probs={f.forecast?.probs}
+            onPick={t.setFormPick}
+          />
+        </div>
+        <div className="mt-1 text-[9px] leading-snug text-slate-500">
+          {tr(
+            'Une fois transformé, clique ta forme : tout le build la suit. Les deux suites sont dans la boutique. Builds par forme d’après U.GG (OP.GG ne sépare pas les deux formes).',
+            'Once transformed, click your form: the whole build follows it. Both paths are in the shop. Per-form builds from U.GG (OP.GG doesn’t split the two forms).'
+          )}
+        </div>
+      </div>
+    )
+  }
+
   const tone = FORM_TONE[info.tone]
   const p = f.forecast?.probs[f.key]
   const reason =
@@ -383,7 +487,9 @@ export function ModeBuildView({ t, m }: { t: TactiqueState; m: ModeBuildState })
         </Card>
       )}
 
-      {b && !empty && (b.core.length > 0 || b.start) && <Items gd={gd} b={b} m={m} />}
+      {b && !empty && (b.core.length > 0 || b.start) && (
+        <Items gd={gd} b={b} m={m} champId={t.champ?.id} />
+      )}
 
       {b && !empty && b.skills && (
         <Card

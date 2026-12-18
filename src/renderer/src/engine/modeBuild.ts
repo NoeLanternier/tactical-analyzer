@@ -573,6 +573,34 @@ export function condenseModeBuild(
 }
 
 /**
+ * 1er objet qui convient aux deux formes : le même 1er objet, sinon celui du build commun s'il est
+ * dans le build des deux formes. Null : le 1er objet dépend de la forme.
+ */
+export function commonFirstItem(all: ModeBuild, forms: ModeFormBuild[]): number | null {
+  const firsts = forms.map((f) => f.build.core[0]?.id)
+  if (firsts[0] && firsts.every((id) => id === firsts[0])) return firsts[0]
+  const first = all.core[0]?.id
+  const has = (b: ModeBuild, id: number): boolean =>
+    [...b.core.map((c) => c.id), ...b.later.map((l) => l.id), ...b.situational].includes(id)
+  return first && forms.every((f) => has(f.build, first)) ? first : null
+}
+
+/**
+ * Build affiché quand la forme n'est pas encore prise : 1er objet commun en tête, puis la suite de
+ * la forme probable.
+ */
+export function withCommonFirst(b: ModeBuild, first: number | null): ModeBuild {
+  if (!first || b.core[0]?.id === first) return b
+  const rest = b.core.filter((c) => c.id !== first)
+  return {
+    ...b,
+    core: [{ id: first, agree: false }, ...rest].slice(0, 3),
+    later: [...rest.slice(2), ...b.later.filter((l) => l.id !== first)].slice(0, 6),
+    situational: b.situational.filter((id) => id !== first)
+  }
+}
+
+/**
  * Forme révélée par les objets possédés : objets d'une seule forme (premiers objets : poids 2 ;
  * bottes et objets suivants : 1). Null tant qu'aucun ne départage.
  */
@@ -885,7 +913,14 @@ export function modeRunePayload(b: ModeBuild, champName: string): RunePagePayloa
 }
 
 /** Set d'objets pour la boutique du mode. */
-export function modeItemSet(b: ModeBuild, champName: string): ItemSetPayload | null {
+export function modeItemSet(
+  b: ModeBuild,
+  champName: string,
+  /** Champion à formes : la suite de chaque forme aussi (la boutique ne change plus en partie). */
+  forms: { label: string; build: ModeBuild }[] = [],
+  /** 1er objet commun aux deux formes, déjà dans le build. */
+  firstCommon: number | null = null
+): ItemSetPayload | null {
   const block = (type: string, ids: number[]): ItemSetPayload['blocks'][number] => ({
     type,
     items: ids.map((id) => ({ id: String(id), count: 1 }))
@@ -897,6 +932,13 @@ export function modeItemSet(b: ModeBuild, champName: string): ItemSetPayload | n
       ...(b.boots ? [b.boots.id] : []),
       ...b.later.map((l) => l.id)
     ]),
+    ...forms.map((f) =>
+      block(`${tr('Suite', 'Then')} ${f.label}`, [
+        ...f.build.core.map((c) => c.id).filter((id) => id !== firstCommon),
+        ...(f.build.boots ? [f.build.boots.id] : []),
+        ...f.build.later.map((l) => l.id)
+      ])
+    ),
     block(tr('Selon la partie', 'Situational'), b.situational)
   ].filter((x) => x.items.length > 0)
   if (!blocks.length) return null

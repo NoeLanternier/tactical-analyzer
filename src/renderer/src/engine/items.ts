@@ -1233,7 +1233,9 @@ export function toItemSet(
   champName: string,
   plan: ItemPlan,
   /** Carte du set (11 : Faille de l'invocateur). */
-  map = 11
+  map = 11,
+  /** Blocs en plus après le cœur (champion à formes : la suite de chaque forme). */
+  extra: { type: string; items: ItemInfo[] }[] = []
 ): ItemSetPayload {
   const block = (type: string, items: ItemInfo[]): ItemSetPayload['blocks'][number] => ({
     type,
@@ -1250,6 +1252,7 @@ export function toItemSet(
     blocks: [
       block(tr('Départ', 'Starting items'), plan.starter),
       block(tr('Cœur (ordre d’achat)', 'Core (buy order)'), core),
+      ...extra.map((x) => block(x.type, x.items)),
       block(
         tr('Situationnels (adaptés à la composition)', 'Situational (adapted to the enemy team)'),
         sit

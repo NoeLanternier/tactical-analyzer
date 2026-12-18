@@ -34,7 +34,15 @@ import {
   validateCatalog,
   type Catalog
 } from '../engine/catalog'
-import { champFromLive, loadGameData, type ChampInfo, type GameData } from '../engine/gameData'
+import {
+  champFromLive,
+  loadGameData,
+  type ChampInfo,
+  type GameData,
+  type ItemInfo
+} from '../engine/gameData'
+import { norm } from '../engine/normalize'
+import { formLabel } from '../engine/forms'
 import {
   buildItemPlan,
   purchaseAlert,
@@ -156,6 +164,22 @@ export interface TactiqueState {
   nudges: Nudge[]
   /** Alerte d'achat à la base (édition personnelle). */
   purchase: PurchaseAlert | null
+}
+
+/** Blocs du set d'objets pour chaque forme (Kayn) : objets après le 1er objet commun, bottes. */
+function formBlocks(
+  gd: GameData,
+  variant: VariantChoice | null
+): { type: string; items: ItemInfo[] }[] {
+  const form = variant?.form
+  if (!form) return []
+  const common = form.firstCommon ? norm(form.firstCommon) : null
+  return form.branches.map((b) => ({
+    type: `${tr('Suite', 'Then')} ${formLabel(b.info)}`,
+    items: [...b.core.filter((n) => norm(n) !== common), b.boots, ...b.options.slice(0, 3)]
+      .map((n) => gd.itemsByName.get(norm(n)))
+      .filter((i): i is ItemInfo => !!i)
+  }))
 }
 
 const INJECT_DELAY = 700
@@ -741,7 +765,9 @@ export function useTactique(): TactiqueState {
     )
       return
     if (lcuStatus !== 'connected' || appliedItemSet.current === itemSetKey) return
-    const payload = toItemSet(champ.key, champ.label, plan, 11)
+    // Champion à formes (Kayn) : la suite de chaque forme aussi, la boutique ne changeant plus en
+    // partie (la forme n'est connue qu'après la transformation).
+    const payload = toItemSet(champ.key, champ.label, plan, 11, gd ? formBlocks(gd, variant) : [])
     const timer = setTimeout(() => {
       setItemSetState({ key: itemSetKey, sync: { state: 'pending' } })
       void window.api.applyItemSet(payload).then((res) => {

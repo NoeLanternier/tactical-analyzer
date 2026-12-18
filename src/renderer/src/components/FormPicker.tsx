@@ -18,7 +18,8 @@ export function FormButtons({
   onPick
 }: {
   champId: string | undefined
-  current: FormKey
+  /** Forme suivie (null : pas encore prise, aucune en couleur). */
+  current: FormKey | null
   /** Forme choisie par le joueur (null : automatique). */
   picked: FormKey | null
   probs?: Partial<Record<FormKey, number>>

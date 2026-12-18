@@ -11,7 +11,7 @@ import {
 } from '../../src/renderer/src/engine/forms'
 import { chooseVariant } from '../../src/renderer/src/engine/variants'
 import { defaultCatalog, mergeOverride } from '../../src/renderer/src/engine/catalog'
-import { buildItemPlan } from '../../src/renderer/src/engine/items'
+import { buildItemPlan, toItemSet } from '../../src/renderer/src/engine/items'
 import { analyzeGame, normalizeGame, type GameFacts } from '../../src/renderer/src/engine/postgame'
 import { analyzeThreat, type ThreatProfile } from '../../src/renderer/src/engine/threat'
 import type { BuildVariant, JunglerBuild } from '../../src/renderer/src/data/junglers'
@@ -315,4 +315,64 @@ test('bilan : forme enregistrée par la partie, sinon révélée par les objets 
   const items = normalizeGame(raw({ item0: 6699, item1: 3071, item2: 6333 })) as GameFacts
   assert.equal(items.players.find((p) => p.champ === 141)?.form, undefined)
   assert.equal(analyzeGame(gd, catalog, items).form, 'slayer')
+})
+
+test('forme pas encore prise : 1er objet commun aux deux formes, puis la suite probable', () => {
+  // Rhaast commence par Éclipse, l'Assassin par Orgueil ; Cyclosabre (1er objet de toutes les
+  // parties) est dans les deux builds.
+  const red = variant('slayer', {
+    key: 'Eclipse',
+    core: ['Eclipse', 'Black Cleaver', "Death's Dance"],
+    options: ['Voltaic Cyclosword', "Sterak's Gage"]
+  })
+  const blue = variant('assassin', {
+    runes: { ...RUNES, keystone: 'Dark Harvest' } as any,
+    key: 'Hubris',
+    core: ['Hubris', 'Voltaic Cyclosword', "Lord Dominik's Regards"],
+    options: ['Edge of Night']
+  })
+  const b: JunglerBuild = { ...kayn, variants: [blue, red] }
+  const melee = threat('Garen', 'Darius', 'Sett', 'Garen', 'Jinx')
+  let c = chooseVariant(gd, b, melee, null)
+  assert.equal(c.form?.pending, true)
+  assert.equal(c.form?.firstCommon, 'Voltaic Cyclosword')
+  assert.deepEqual(c.build.core, ['Voltaic Cyclosword', 'Eclipse', 'Black Cleaver'])
+  // Runes de la forme probable (choisies avant la partie).
+  assert.equal(c.build.runes.keystone, 'Conqueror')
+  assert.deepEqual(
+    c.form?.branches.map((x) => x.key),
+    ['slayer', 'assassin']
+  )
+  assert.ok(c.form!.branches[0].prob! > 0.5)
+  assert.ok(c.form!.branches[0].only.includes('Eclipse'))
+  assert.ok(!c.form!.branches[0].only.includes('Voltaic Cyclosword'))
+  // Forme prise (clic) : tout le build de la forme, 1er objet compris.
+  c = chooseVariant(gd, b, melee, null, undefined, undefined, undefined, null, { manual: 'slayer' })
+  assert.equal(c.form?.pending, false)
+  assert.deepEqual(c.build.core, ['Eclipse', 'Black Cleaver', "Death's Dance"])
+  // Aucun objet commun : la suite de la forme probable dès le 1er objet.
+  const none: JunglerBuild = {
+    ...b,
+    core: ['Hubris', 'Voltaic Cyclosword', "Lord Dominik's Regards"],
+    variants: [blue, { ...red, options: ["Sterak's Gage"] }]
+  }
+  c = chooseVariant(gd, none, melee, null)
+  assert.equal(c.form?.firstCommon, null)
+  assert.deepEqual(c.build.core, ['Eclipse', 'Black Cleaver', "Death's Dance"])
+})
+
+test('boutique : la suite de chaque forme en plus du plan', () => {
+  const c = chooseVariant(gd, kayn, threat('Garen'), null)
+  const full = analyzeThreat(gd, [86], [], null, 'Kayn')
+  const plan = buildItemPlan(gd, c.build, full, null, 0)
+  const item = (n: string): any => gd.itemsByName.get(n.toLowerCase().replace(/[^a-z0-9]/g, ''))
+  const set = toItemSet(141, 'Kayn', plan, 11, [
+    { type: 'Suite Rhaast', items: [item('Black Cleaver')] },
+    { type: 'Suite Assassin', items: [item('Hubris')] }
+  ])
+  const types = set.blocks.map((x) => x.type)
+  assert.ok(types.indexOf('Suite Rhaast') > types.indexOf('Cœur (ordre d’achat)'))
+  assert.deepEqual(set.blocks.find((x) => x.type === 'Suite Assassin')?.items, [
+    { id: '6697', count: 1 }
+  ])
 })

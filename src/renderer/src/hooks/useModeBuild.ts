@@ -7,9 +7,12 @@ import {
   modeFormFromItems,
   modeItemSet,
   modeRunePayload,
-  type ModeBuild
+  commonFirstItem,
+  withCommonFirst,
+  type ModeBuild,
+  type ModeFormBuild
 } from '../engine/modeBuild'
-import { forecastForm, type FormForecast } from '../engine/forms'
+import { forecastForm, formInfo, formLabel, type FormForecast } from '../engine/forms'
 import type { FormKey } from '../data/junglers'
 import type { SyncState, TactiqueState } from './useTactique'
 
@@ -26,6 +29,14 @@ export interface ModeFormChoice {
   forecast: FormForecast | null
   /** Part des parties U.GG de chaque forme dans ce mode. */
   shares: Partial<Record<FormKey, number>>
+  /**
+   * Forme pas encore prise (prévue ou la plus jouée) : 1er objet commun quand il existe, les deux
+   * suites proposées ; seules les runes suivent la forme probable.
+   */
+  pending: boolean
+  firstCommon: number | null
+  /** Build de chaque forme, la forme suivie d'abord. */
+  branches: ModeFormBuild[]
 }
 
 export interface ModeBuildState {
@@ -111,21 +122,32 @@ export function useModeBuild(t: TactiqueState): ModeBuildState {
           me.items.map((i) => i.itemID)
         )
       : null
-    if (formPick && forms.some((f) => f.key === formPick))
-      return { key: formPick, source: 'manual', forecast, shares }
-    if (byItems) return { key: byItems, source: 'items', forecast, shares }
+    const firstCommon = commonFirstItem(condensed, forms)
+    const make = (key: FormKey, source: ModeFormChoice['source']): ModeFormChoice => ({
+      key,
+      source,
+      forecast,
+      shares,
+      pending: source === 'forecast' || source === 'played',
+      firstCommon,
+      branches: [...forms].sort((a, b) => (a.key === key ? -1 : b.key === key ? 1 : 0))
+    })
+    if (formPick && forms.some((f) => f.key === formPick)) return make(formPick, 'manual')
+    if (byItems) return make(byItems, 'items')
     if (forecast) {
       const key = (Object.entries(forecast.probs) as [FormKey, number][]).sort(
         (a, b) => b[1] - a[1]
       )[0][0]
-      return { key, source: 'forecast', forecast, shares }
+      return make(key, 'forecast')
     }
-    const top = forms[games.indexOf(Math.max(...games))]
-    return { key: top.key, source: 'played', forecast: null, shares }
+    return make(forms[games.indexOf(Math.max(...games))].key, 'played')
   }, [condensed, champ, gd, threat, me, formPick])
-  const build = form
-    ? (condensed?.forms?.find((f) => f.key === form.key)?.build ?? condensed)
-    : condensed
+  // Forme pas encore prise : 1er objet commun en tête, puis la suite de la forme probable.
+  const build = useMemo(() => {
+    if (!form) return condensed
+    const b = condensed?.forms?.find((f) => f.key === form.key)?.build ?? condensed
+    return b && form.pending ? withCommonFirst(b, form.firstCommon) : b
+  }, [condensed, form])
   const hasData = !!build && build.sources.length > 0
   const usable = hasData ? build : null
 
@@ -137,9 +159,21 @@ export function useModeBuild(t: TactiqueState): ModeBuildState {
         : null,
     [usable, champ]
   )
+  // Champion à formes : la suite de chaque forme dans la boutique.
   const itemSet = useMemo(
-    () => (usable && champ ? modeItemSet(usable, champ.label) : null),
-    [usable, champ]
+    () =>
+      usable && champ
+        ? modeItemSet(
+            usable,
+            champ.label,
+            (form?.branches ?? []).flatMap((f) => {
+              const info = formInfo(champ.id, f.key)
+              return info ? [{ label: formLabel(info), build: f.build }] : []
+            }),
+            form?.firstCommon ?? null
+          )
+        : null,
+    [usable, champ, form]
   )
   const runeKey = runePayload
     ? `${key}:${runePayload.primaryStyleId}:${runePayload.selectedPerkIds.join(',')}`

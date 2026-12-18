@@ -28,9 +28,12 @@ counted.
   enemy summoner spells and keystones (shown by the Live Client Data API) count too.
   Kayn's two forms (Rhaast, red, filled by damage to melee champions; Shadow Assassin, blue, by damage
   to ranged champions) each get their own full build, computed from the games played in that form
-  (Riot records the form in every match). The app predicts the form from the enemy team (how many
-  enemies are ranged, as measured on collected games), follows it once you buy an item that belongs to
-  one form only, and lets you pick it with one click; the post-game review judges your purchases
+  (Riot records the form in every match). Until you take your form, the app shows which one is likely
+  from the enemy team (how many enemies are ranged, as measured on collected games), keeps the start and
+  the 1st item shared when one item suits both forms, shows both follow-ups side by side and puts both
+  in the shop item set; only the rune page, set before the game, follows the likely form. Once you have
+  transformed, one click on your form (or buying an item that belongs to one form only) makes the whole
+  build follow it. The post-game review judges your 1st item against the shared advice and the rest
   against the build of the form you took.
   Summoner spells are suggested too, from your direct opponent's type (ranged or melee, AP or AD) and
   the game. Once the build is complete, the
