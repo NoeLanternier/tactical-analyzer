@@ -12,6 +12,7 @@ import {
 import { chooseVariant } from '../../src/renderer/src/engine/variants'
 import { defaultCatalog, mergeOverride } from '../../src/renderer/src/engine/catalog'
 import { buildItemPlan, toItemSet } from '../../src/renderer/src/engine/items'
+import { DEFAULT_NEXT_MODEL } from '../../src/renderer/src/engine/nextItems'
 import { analyzeGame, normalizeGame, type GameFacts } from '../../src/renderer/src/engine/postgame'
 import { analyzeThreat, type ThreatProfile } from '../../src/renderer/src/engine/threat'
 import type { BuildVariant, JunglerBuild } from '../../src/renderer/src/data/junglers'
@@ -62,6 +63,7 @@ const ITEMS = {
     '6697': item('Hubris', 3000),
     '3036': item("Lord Dominik's Regards", 3000),
     '3814': item('Edge of Night', 2800),
+    '3026': item('Guardian Angel', 3200),
     '3047': item('Plated Steelcaps', 1200, { tags: ['Boots'], stats: {} }),
     '3158': item('Ionian Boots of Lucidity', 900, { tags: ['Boots'], stats: {} }),
     '1036': item('Long Sword', 350, { into: ['6692', '3071'] })
@@ -234,9 +236,96 @@ test('plan d’objets de la forme : jamais les objets propres à l’autre forme
   const names = plan.steps.map((s) => s.item.name)
   assert.ok(!names.includes('Hubris'), names.join(', '))
   // (sans l'exclusion, Hubris serait proposé : la mesure le place devant.)
-  const mixed = buildItemPlan(gd, { ...build, excludeItems: [] }, full, me(6699, 3071, 6333), 0)
+  const mixed = buildItemPlan(
+    gd,
+    { ...build, excludeItems: [], formItems: undefined },
+    full,
+    me(6699, 3071, 6333),
+    0
+  )
   assert.ok(mixed.steps.some((s) => s.item.name === 'Hubris'))
   assert.ok(!names.includes("Lord Dominik's Regards"))
+})
+
+test('plan d’objets de la forme : le cœur de la forme, puis ses options d’abord', () => {
+  // Rhaast prévu, puis choisi : mesures d'objets suivants réunissant les deux formes, où Ange
+  // gardien (dans aucune des deux suites) gagne nettement plus que le reste.
+  const next = {
+    n: 5000,
+    base: {
+      'Guardian Angel': [900, 0.06, 0.2],
+      'Black Cleaver': [2000, 0.0, 0.3],
+      "Death's Dance": [2000, 0.0, 0.3],
+      "Sterak's Gage": [800, 0.0, 0.1],
+      'Edge of Night': [800, -0.01, 0.1]
+    },
+    after: {},
+    ctx: {}
+  } as any
+  const model = { ...DEFAULT_NEXT_MODEL, second: true }
+  const full = analyzeThreat(gd, [86], [], null, 'Kayn')
+  for (const forms of [{}, { manual: 'slayer' as const }]) {
+    const c = chooseVariant(
+      gd,
+      kayn,
+      threat('Garen', 'Darius', 'Sett', 'Garen', 'Jinx'),
+      me(6699),
+      undefined,
+      undefined,
+      undefined,
+      null,
+      forms
+    )
+    assert.equal(c.form?.key, 'slayer')
+    const build: JunglerBuild = { ...c.build, next }
+    const plan = buildItemPlan(gd, build, full, me(6699), 0, undefined, undefined, 1, model)
+    const names = plan.steps.filter((s) => s.item.isLegendary).map((s) => s.item.name)
+    // Cœur de Rhaast jamais remplacé, puis ses options ; Ange gardien seulement « si besoin ».
+    assert.deepEqual(names.slice(0, 3), ['Voltaic Cyclosword', 'Black Cleaver', "Death's Dance"])
+    assert.ok(!names.includes('Guardian Angel'), names.join(', '))
+    assert.ok(names.includes("Sterak's Gage") && names.includes('Edge of Night'), names.join(', '))
+    assert.ok(!plan.steps.some((s) => s.swapped))
+    assert.ok(plan.alternatives.some((s) => s.item.name === 'Guardian Angel'))
+    // (sans la forme, Ange gardien remplace le 2e objet : la mesure le place loin devant.)
+    const mixed = buildItemPlan(
+      gd,
+      { ...build, formItems: undefined },
+      full,
+      me(6699),
+      0,
+      undefined,
+      undefined,
+      1,
+      model
+    )
+    assert.equal(mixed.steps.filter((s) => s.item.isLegendary)[1].item.name, 'Guardian Angel')
+  }
+})
+
+test('familier : celui pris en début de partie, même si l’autre forme en conseille un autre', () => {
+  const pets = {
+    data: {
+      ...ITEMS.data,
+      '1101': item('Scorchclaw Pup', 450, { tags: ['Jungle'], stats: {} }),
+      '1102': item('Gustwalker Hatchling', 450, { tags: ['Jungle'], stats: {} })
+    }
+  }
+  const g = buildGameData({
+    version: '16.24.1',
+    championsFr: CHAMPS,
+    championsEn: CHAMPS,
+    runesEn: [],
+    runesFr: [],
+    itemsEn: pets,
+    itemsFr: pets
+  })
+  const build: JunglerBuild = { ...variant('assassin'), id: 'Kayn', pet: 'Gustwalker Hatchling' }
+  const full = analyzeThreat(g, [86], [], null, 'Kayn')
+  // Build lancé (un objet légendaire) : l'étape montre le familier pris (Scorchclaw).
+  const plan = buildItemPlan(g, build, full, me(1101, 6699), 0)
+  const pet = plan.steps.find((s) => s.kind === 'starter')!
+  assert.equal(pet.item.name, 'Scorchclaw Pup')
+  assert.equal(pet.owned, true)
 })
 
 test('méta : formes lues, toutes deux nécessaires', () => {

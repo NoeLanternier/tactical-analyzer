@@ -64,6 +64,7 @@ export function FormCard({ t }: { t: TactiqueState }): ReactElement | null {
     const commonKey = form.firstCommon ? norm(form.firstCommon) : null
     const probable = form.branches[0]
     const f = form.forecast
+    const timing = t.build?.bootsTiming ?? 'first'
     return (
       <div className="rounded border border-white/10 bg-white/[0.04] p-2">
         <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-100">
@@ -103,7 +104,17 @@ export function FormCard({ t }: { t: TactiqueState }): ReactElement | null {
         </div>
         {form.branches.map((b) => {
           const tone = FORM_TONE[b.info.tone]
-          const list = [...b.core.filter((n) => norm(n) !== commonKey), b.boots]
+          // Dans l'ordre d'achat du plan : les bottes au moment habituel (après le 1er objet le
+          // plus souvent), pas à la fin.
+          const [c0, c1, ...rest] = b.core
+          const seq =
+            timing === 'early'
+              ? [b.boots, c0, c1, ...rest]
+              : timing === 'later'
+                ? [c0, c1, b.boots, ...rest]
+                : [c0, b.boots, c1, ...rest]
+          const list = seq
+            .filter((n): n is string => !!n && norm(n) !== commonKey)
             .map(item)
             .filter((i): i is ItemInfo => !!i)
           return (

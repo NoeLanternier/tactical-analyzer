@@ -80,6 +80,12 @@ export interface JunglerBuild {
    * mesures d'objets suivants réunissent les deux formes).
    */
   excludeItems?: string[]
+  /**
+   * Champion à formes : objets du build de la forme suivie (cœur et options). Le plan garde ce
+   * cœur et prend les objets suivants parmi eux d'abord : les mesures d'objets suivants réunissent
+   * les deux formes et proposeraient sinon des objets d'aucune des deux suites.
+   */
+  formItems?: string[]
   /** Options courantes mesurées par contexte adverse (runes, bottes, familier, compétences). */
   choices?: BuildChoices
   /** Objet suivant (3e au 6e objet), mesuré à avance égale (méta distante, voir engine/nextItems). */

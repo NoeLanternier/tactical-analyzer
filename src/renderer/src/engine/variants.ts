@@ -364,6 +364,7 @@ function chooseForm(
       ...asBuild(build, chosenVariant),
       core: core as [string, string, string],
       excludeItems,
+      formItems: [...new Set([...core, ...chosenVariant.core, ...chosenVariant.options])],
       choiceLock: [...new Set([...(build.choiceLock ?? []), 'boots' as const])]
     },
     chosen: options[0],

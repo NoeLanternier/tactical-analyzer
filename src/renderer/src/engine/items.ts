@@ -567,6 +567,12 @@ export function buildItemPlan(
   const excluded = new Set((build.excludeItems ?? []).map(norm))
   const allowed = (it: ItemInfo): boolean => !excluded.has(norm(it.name))
   for (const [id, it] of pool) if (!allowed(it)) pool.delete(id)
+  // Champion à formes : le build de la forme suivie. Les mesures d'objets suivants réunissent les
+  // deux formes (Ange gardien, mesuré sur toutes les parties de Kayn, remplaçait le Couperet noir de
+  // Rhaast) : le cœur de la forme n'est pas remplacé, et les objets suivants sont pris parmi ceux
+  // de la forme d'abord, classés par ces mesures (puis les autres s'il en manque).
+  const formSet = build.formItems?.length ? new Set(build.formItems.map(norm)) : null
+  const inForm = (it: ItemInfo): boolean => !formSet || formSet.has(norm(it.name))
   // Objet suivant mesuré pour ce champion : les objets réellement achetés du 3e au 6e rang.
   const nextStats = build.next && build.next.n >= NEXT_MIN_GAMES ? build.next : undefined
   const nextKey = new Map<string, string>()
@@ -714,6 +720,7 @@ export function buildItemPlan(
   // (s'il s'agit du 3e objet du cœur, les deux échangent leur place).
   if (
     nextStats &&
+    !formSet &&
     nextModel.second &&
     coreSteps.length >= 2 &&
     !ownsId(coreSteps[1].item.id) &&
@@ -739,7 +746,7 @@ export function buildItemPlan(
       }
     }
   }
-  if (nextStats && coreSteps.length === 3 && !ownsId(coreSteps[2].item.id)) {
+  if (nextStats && !formSet && coreSteps.length === 3 && !ownsId(coreSteps[2].item.id)) {
     const third = coreSteps[2].item
     const ranked = rankNext(
       coreSteps.slice(0, 2).map((s) => s.item),
@@ -853,7 +860,8 @@ export function buildItemPlan(
     for (;;) {
       const taken = [...legendaryInPlan(), ...situational.map((x) => x.item)]
       if (taken.length >= MAX_LEGENDARIES) break
-      const best = rankNext(taken)[0]
+      const ranked = rankNext(taken)
+      const best = ranked.find((s) => inForm(s.item)) ?? ranked[0]
       if (!best) break
       situational.push({ item: best.item, kind: 'situational', owned: false, reason: best.reason })
     }
@@ -863,7 +871,10 @@ export function buildItemPlan(
       if (alternatives.length < 4 && !planned.some((t) => conflicts(t, s.item)))
         alternatives.push({ item: s.item, kind: 'situational', owned: false, reason: s.reason })
   } else {
-    for (const s of scored) {
+    const order = formSet
+      ? [...scored.filter((s) => inForm(s.item)), ...scored.filter((s) => !inForm(s.item))]
+      : scored
+    for (const s of order) {
       const taken = [...legendaryInPlan(), ...situational.map((x) => x.item)]
       if (taken.some((t) => conflicts(t, s.item))) continue
       if (ownedLegendaries.some((o) => conflicts(o, s.item) && o.id !== s.item.id)) continue
@@ -1012,10 +1023,10 @@ export function buildItemPlan(
   // d'en racheter un autre. Sans familier une fois la partie lancée : étape retirée.
   const ownedPet = ownedItems.find(isJunglePet)
   const petStep = pet ? steps.findIndex((s) => s.kind === 'starter' && s.item.id === pet.id) : -1
-  if (petStep >= 0 && !steps[petStep].owned) {
-    if (ownedPet) steps[petStep] = { ...steps[petStep], item: ownedPet, owned: true }
-    else if (started) steps.splice(petStep, 1)
-  }
+  // (aussi une fois le build lancé : l'étape montre le familier pris, pas celui d'une autre forme.)
+  if (petStep >= 0 && ownedPet && !ownedNames.has(norm(steps[petStep].item.name)))
+    steps[petStep] = { ...steps[petStep], item: ownedPet, owned: true }
+  else if (petStep >= 0 && !steps[petStep].owned && started) steps.splice(petStep, 1)
   // Le composant anti-soins est considéré acquis si un objet à Blessures graves est possédé.
   for (const s of steps)
     if (s.kind === 'antiheal' && ownedItems.some((i) => i.grievous || i.from.includes(s.item.id)))

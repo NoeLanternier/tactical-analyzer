@@ -33,8 +33,10 @@ counted.
   the 1st item shared when one item suits both forms, shows both follow-ups side by side and puts both
   in the shop item set; only the rune page, set before the game, follows the likely form. Once you have
   transformed, one click on your form (or buying an item that belongs to one form only) makes the whole
-  build follow it. The post-game review judges your 1st item against the shared advice and the rest
-  against the build of the form you took.
+  build follow it. The item plan keeps that form's core items as they are and picks the next items from
+  that form's options first (next-item measures mix both forms, so they used to suggest items from
+  neither path); other items stay under "If needed". The post-game review judges your 1st item against
+  the shared advice and the rest against the build of the form you took.
   Summoner spells are suggested too, from your direct opponent's type (ranged or melee, AP or AD) and
   the game. Once the build is complete, the
   build panel can suggest replacing an item that no longer fits the game (sell value and missing gold
