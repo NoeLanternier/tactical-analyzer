@@ -131,6 +131,9 @@ const OTHER_ROLE_BAN = 0.25
 /** Part des parties où l'adversaire choisit un contre quand on se dévoile tôt. */
 const COUNTER_PICK_RATE = 0.35
 
+/** Équipe adverse complète : part de jungle minimale du jungler supposé. */
+const FULL_TEAM_JUNGLE_SHARE = 0.1
+
 /** Part des parties d'un champion jouées en jungle (null si inconnue). */
 function jungleShare(catalog: Catalog, c: ChampInfo): number | null {
   const jungle = catalog.junglerStats?.[c.id]?.games ?? 0
@@ -149,10 +152,15 @@ export function findEnemyJungler(catalog: Catalog, enemies: ChampInfo[]): ChampI
   if (!candidates.length) return null
   const shares = candidates.map((c) => ({ c, share: jungleShare(catalog, c) }))
   if (shares.some((x) => x.share !== null)) {
-    const best = shares
-      .filter((x) => x.share !== null && x.share >= 0.35)
-      .sort((a, b) => b.share! - a.share!)[0]
-    return best?.c ?? null
+    const ranked = shares.filter((x) => x.share !== null).sort((a, b) => b.share! - a.share!)
+    const best = ranked.find((x) => x.share! >= 0.35)
+    if (best) return best.c
+    // Équipe adverse complète : le jungler est forcément l'un d'eux, celui qui joue le plus souvent
+    // jungle (Trundle : 31 % de ses parties en jungle, il n'était pas reconnu avant le 28 décembre
+    // 2026).
+    if (enemies.length >= 5 && ranked[0] && ranked[0].share! >= FULL_TEAM_JUNGLE_SHARE)
+      return ranked[0].c
+    return null
   }
   return candidates.sort((a, b) => (stats[b.id]?.games ?? 0) - (stats[a.id]?.games ?? 0))[0]
 }
@@ -741,6 +749,8 @@ export interface PickVerdict {
 
 /** Écarts (en points de taux de victoire estimé) qui séparent les niveaux d'avis. */
 export const VERDICT_GAPS = { best: 0.005, good: 0.015, ok: 0.03 }
+/** Rangs dans la draft qui suffisent pour « bon choix » et « jouable », quel que soit l'écart. */
+export const VERDICT_RANKS = { good: 5, ok: 10 }
 
 export function pickVerdict(advice: DraftAdvice, champ: ChampInfo): PickVerdict {
   const pick = advice.ranking.find((x) => x.champ.key === champ.key) ?? null
@@ -752,7 +762,7 @@ export function pickVerdict(advice: DraftAdvice, champ: ChampInfo): PickVerdict 
     return { champ, pick: null, level: 'unknown', gap: 0, best, better, total }
   }
   const gap = Math.max(0, best.score - pick.score)
-  const level: PickVerdict['level'] =
+  let level: PickVerdict['level'] =
     gap <= VERDICT_GAPS.best
       ? 'best'
       : gap <= VERDICT_GAPS.good
@@ -760,6 +770,13 @@ export function pickVerdict(advice: DraftAdvice, champ: ChampInfo): PickVerdict 
         : gap <= VERDICT_GAPS.ok && pick.winRate >= 0.485
           ? 'ok'
           : 'bad'
+  // Rang dans la draft : un champion très au-dessus des autres (Sion jungle, 55,6 % sur 24 700
+  // parties en décembre 2026) ne rend pas « déconseillé » le 4e meilleur choix sur 116. Parmi les 5
+  // premiers : au moins « bon choix » ; parmi les 10 premiers (ou 10 %) : au moins « jouable ».
+  const rank = pick.rank
+  if (rank <= VERDICT_RANKS.good && (level === 'ok' || level === 'bad')) level = 'good'
+  else if (rank <= Math.max(VERDICT_RANKS.ok, Math.round(total * 0.1)) && level === 'bad')
+    level = 'ok'
   // Alternatives nettement meilleures (≥ 1 point), de préférence parmi tes champions.
   const ahead = advice.ranking.filter((x) => x.score - pick.score >= 0.01 && !x.lowData)
   const better = [...ahead.filter((x) => x.inPool), ...ahead.filter((x) => !x.inPool)].slice(0, 3)

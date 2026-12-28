@@ -192,7 +192,9 @@ function buildsFrom(gd: GameData, item: ItemInfo, componentId: number, depth = 0
 function startedVariant(
   gd: GameData,
   variants: BuildVariant[],
-  me: LivePlayer | null
+  me: LivePlayer | null,
+  /** Familles dans l'ordre de cette partie (meilleure d'abord), pour départager. */
+  ranked: BuildVariant[] = variants
 ): BuildVariant | null {
   if (!me) return null
   // (objet qui a évolué : sa forme achetée, Étreinte du séraphin → Bâton de l'archange.)
@@ -209,15 +211,36 @@ function startedVariant(
     .filter((x) => x.n > 0)
     .sort((a, b) => b.n - a.n)[0]
   if (byCore) return byCore.v
-  // 3. Un composant cher du premier objet est acheté.
-  const components = owned.filter((i) => !i.isLegendary && !i.isBoots && i.total >= 700)
-  return (
-    variants.find((v) => {
-      const first = gd.itemsByName.get(norm(v.key))
-      return first && components.some((c) => buildsFrom(gd, first, c.id))
-    }) ?? null
+  // 3. Des composants du premier objet sont achetés : la famille où le plus d'or est déjà investi
+  // (un composant commun à deux objets, l'Arc courbe du Tueur de krakens et de la Lame du roi déchu,
+  // ne fait pas changer de famille : avant le 28 décembre 2026, la première famille de la liste
+  // dont un composant était possédé l'emportait, même avec les trois composants de l'autre objet).
+  // À égalité, la famille la mieux placée dans cette partie (`ranked`).
+  // (composants intermédiaires seulement : une Épée longue entre dans presque tous les objets.)
+  const components = owned.filter(
+    (i) =>
+      !i.isLegendary &&
+      !i.isBoots &&
+      i.total >= STARTED_GOLD &&
+      !i.tags.includes('Consumable') &&
+      !i.tags.includes('Trinket') &&
+      !i.tags.includes('Jungle')
   )
+  const invested = (v: BuildVariant): number => {
+    const first = gd.itemsByName.get(norm(v.key))
+    return first
+      ? components.filter((c) => buildsFrom(gd, first, c.id)).reduce((s, c) => s + c.total, 0)
+      : 0
+  }
+  const scored = variants.map((v) => ({ v, gold: invested(v) }))
+  const top = Math.max(0, ...scored.map((x) => x.gold))
+  if (top < STARTED_GOLD) return null
+  const tied = scored.filter((x) => x.gold === top).map((x) => x.v)
+  return ranked.find((v) => tied.includes(v)) ?? tied[0]
 }
+
+/** Or investi dans les composants du 1er objet d'une famille pour la considérer commencée. */
+const STARTED_GOLD = 700
 
 /** Nom affiché d'un objet (langue de l'app). */
 export const itemLabel = (gd: GameData, name: string): string =>
@@ -478,7 +501,12 @@ export function chooseVariant(
     })
     .sort((a, b) => b.estimate - a.estimate)
 
-  const started = startedVariant(gd, variants, me)
+  const started = startedVariant(
+    gd,
+    variants,
+    me,
+    options.map((o) => o.variant)
+  )
   if (started) {
     const chosen = options.find((o) => o.variant === started)!
     return {

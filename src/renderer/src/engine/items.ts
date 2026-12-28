@@ -73,6 +73,8 @@ export interface ItemPlan {
   alternatives: BuildStep[]
   next: NextBuy | null
   unresolved: string[]
+  /** Objets du cœur retenus, dans l'ordre (identifiants), après remplacements éventuels. */
+  core: number[]
 }
 
 // Un objet peut appartenir à plusieurs groupes (ex. Rappel mortel : pénétration + anti-soins).
@@ -322,6 +324,39 @@ const NEXT_SWAP = 0.4
  * vérifié pour le 2e objet sur les parties du lendemain (nextModel.second).
  */
 const NEXT_SECOND = 0.5
+/**
+ * Garde-fous du plan (28 décembre 2026) : depuis que la collecte a retiré le seuil d'achats
+ * (meta.advice.minItem = 0), un objet presque jamais construit par ce champion pouvait entrer dans
+ * le plan sur la seule foi des autres champions (Coiffe de Rabadon sur Warwick : 5 achats sur
+ * 17 000 parties). Les objets de la méta du champion (cœur, options) en sont exemptés.
+ * - plan : au moins 50 achats de ce champion et 1 % de ses joueurs (Convergence de Zeke sur
+ *   Warwick : 88 achats, 0,5 %) ;
+ * - « Si besoin » : au moins 20 achats et 0,3 %.
+ */
+const PLAN_ITEM_MIN = { games: 50, share: 0.01 }
+const ALT_ITEM_MIN = { games: 20, share: 0.003 }
+/**
+ * Remplacer un objet du cœur : seulement par un objet que les joueurs de ce champion construisent
+ * vraiment à ce stade (au moins 300 achats et 5 % d'entre eux après les objets précédents). Avant :
+ * Ange gardien, acheté par 1 % des Warwick, remplaçait le 2e objet sur la foi de l'effet mesuré
+ * sur tous les champions du poste.
+ */
+const CORE_SWAP_MIN = 300
+const CORE_SWAP_SHARE = 0.05
+/**
+ * Stabilité : l'objet du cœur affiché juste avant (2e ou 3e) reste tant qu'un autre ne le dépasse
+ * pas de cet écart en plus (sur Amumu, le 2e objet changeait quatre fois en huit minutes).
+ */
+const PLAN_HYSTERESIS = 0.3
+
+/** Options du plan qui dépendent de ce que l'app a déjà affiché dans cette partie. */
+export interface PlanOptions {
+  /** 2e et 3e objets du cœur affichés juste avant (identifiants), pour ne pas changer sans raison. */
+  previous?: { second?: number; third?: number }
+  /** Familier pris dans cette partie (il disparaît de l'inventaire une fois évolué). */
+  petTaken?: number
+}
+
 /** Un objet se revend 70 % de son prix. */
 const SELL_RATIO = 0.7
 /**
@@ -424,7 +459,7 @@ function antiHealComponentOf(gd: GameData, item: ItemInfo): ItemInfo | undefined
 
 /** Valeur de composants déjà possédés pour un objet (consomme l'inventaire). */
 /** Familier de jungle (Scorchclaw, Gustwalker, Mosstomper), y compris ses formes évoluées. */
-const isJunglePet = (i: ItemInfo): boolean =>
+export const isJunglePet = (i: ItemInfo): boolean =>
   i.tags.includes('Jungle') &&
   !i.tags.includes('Consumable') &&
   !i.tags.includes('Trinket') &&
@@ -501,7 +536,8 @@ export function buildItemPlan(
   personal?: PersonalItemBonus,
   counters?: ItemCounters,
   counterWeight = 1,
-  nextModel: NextModel = DEFAULT_NEXT_MODEL
+  nextModel: NextModel = DEFAULT_NEXT_MODEL,
+  opts: PlanOptions = {}
 ): ItemPlan {
   // Version du conseil choisie par la collecte (meta.advice) : objets face aux adversaires précis,
   // défense mesurée et seuil d'achats, gardés seulement s'ils ne coûtent pas de victoires.
@@ -658,10 +694,21 @@ export function buildItemPlan(
   }
   const keyOf = (it: ItemInfo): string => nextKey.get(norm(it.name)) ?? it.name
   // `free` : objet possédé qu'on envisage de revendre (fin de build) : il redevient candidat.
+  // Objets de la méta du champion (cœur, options, forme, contextes) : jamais écartés pour rareté.
+  const metaNames = new Set(
+    [...build.core, ...build.options, ...(build.formItems ?? []), ...learnedNames].map(norm)
+  )
+  // Objet mesuré mais presque jamais construit par ce champion (voir PLAN_ITEM_MIN).
+  const rare = (it: ItemInfo, min: { games: number; share: number }): boolean => {
+    if (metaNames.has(norm(it.name))) return false
+    const b = nextStats?.base[keyOf(it)]
+    return !!b && (b[0] < min.games || b[2] < min.share)
+  }
   const rankNext = (
     taken: ItemInfo[],
     extra: ItemInfo[] = [],
-    free: ItemInfo | null = null
+    free: ItemInfo | null = null,
+    minGames = PLAN_ITEM_MIN
   ): Scored[] => {
     const owned = free ? ownedLegendaries.filter((o) => o.id !== free.id) : ownedLegendaries
     const offPlan = owned.filter((o) => !taken.some((t) => t.id === o.id))
@@ -678,7 +725,9 @@ export function buildItemPlan(
       // (l'objet possédé qu'on envisage de revendre garde son estimation, même rare.)
       if (e && (e.games >= itemMin || c.id === free?.id)) est.set(c.id, e)
     }
-    const usable = avail.filter((c) => !est.get(c.id)?.excluded)
+    const usable = avail.filter(
+      (c) => !est.get(c.id)?.excluded && (c.id === free?.id || !rare(c, minGames))
+    )
     const values = usable
       .filter((c) => est.has(c.id))
       .map((c) => nextScore(est.get(c.id)!, nextModel))
@@ -718,6 +767,32 @@ export function buildItemPlan(
   // après les deux premiers, dans cette partie (adversaire très en avance, composition…).
   // 2e objet : remplacé seulement si un autre gagne nettement plus après le 1er, dans cette partie
   // (s'il s'agit du 3e objet du cœur, les deux échangent leur place).
+  // Remplaçant possible d'un objet du cœur : un autre objet du cœur, ou un objet que les joueurs de
+  // ce champion construisent vraiment à ce stade (voir CORE_SWAP_MIN).
+  const coreIds = new Set(core.map((c) => c.id))
+  const swapCandidate = (x: Scored, taken: ItemInfo[]): boolean => {
+    if (coreIds.has(x.item.id)) return true
+    const e = nextEstimate(nextStats, keyOf(x.item), [...new Set(taken.map(keyOf))], contexts)
+    return !!e && e.games >= CORE_SWAP_MIN && e.share >= CORE_SWAP_SHARE
+  }
+  // Choix entre l'objet prévu et le meilleur remplaçant. Stabilité : l'objet affiché juste avant
+  // compte PLAN_HYSTERESIS de plus (pour changer, il faut le dépasser nettement ; un remplaçant
+  // affiché reste tant qu'il garde presque son avance).
+  const decide = (
+    ranked: Scored[],
+    current: ItemInfo,
+    margin: number,
+    previous: number | undefined
+  ): Scored | null => {
+    const sticky = ranked
+      .map((x) => ({ x, score: x.score + (x.item.id === previous ? PLAN_HYSTERESIS : 0) }))
+      .sort((a, b) => b.score - a.score)
+    const currentScore = sticky.find((y) => y.x.item.id === current.id)?.score ?? -Infinity
+    const best = sticky[0]
+    return best && best.x.item.id !== current.id && best.score - currentScore >= margin
+      ? best.x
+      : null
+  }
   if (
     nextStats &&
     !formSet &&
@@ -727,10 +802,12 @@ export function buildItemPlan(
     !coreSteps.slice(2).some((s) => ownsId(s.item.id))
   ) {
     const second = coreSteps[1].item
-    const ranked = rankNext(core.slice(0, 1), [second, ...core.slice(2)])
-    const best = ranked[0]
-    const secondScore = ranked.find((s) => s.item.id === second.id)?.score ?? -Infinity
-    if (best && best.item.id !== second.id && best.score - secondScore >= NEXT_SECOND) {
+    const taken = core.slice(0, 1)
+    const ranked = rankNext(taken, [second, ...core.slice(2)]).filter((x) =>
+      swapCandidate(x, taken)
+    )
+    const best = decide(ranked, second, NEXT_SECOND, opts.previous?.second)
+    if (best) {
       const later = coreSteps.findIndex((s, i) => i >= 2 && s.item.id === best.item.id)
       if (later >= 0) coreSteps[later] = { item: second, kind: 'core', owned: false }
       else {
@@ -748,13 +825,10 @@ export function buildItemPlan(
   }
   if (nextStats && !formSet && coreSteps.length === 3 && !ownsId(coreSteps[2].item.id)) {
     const third = coreSteps[2].item
-    const ranked = rankNext(
-      coreSteps.slice(0, 2).map((s) => s.item),
-      [third]
-    )
-    const best = ranked[0]
-    const thirdScore = ranked.find((s) => s.item.id === third.id)?.score ?? -Infinity
-    if (best && best.item.id !== third.id && best.score - thirdScore >= NEXT_SWAP) {
+    const taken = coreSteps.slice(0, 2).map((s) => s.item)
+    const ranked = rankNext(taken, [third]).filter((x) => swapCandidate(x, taken))
+    const best = decide(ranked, third, NEXT_SWAP, opts.previous?.third)
+    if (best) {
       coreSteps[2] = {
         item: best.item,
         kind: 'core',
@@ -867,7 +941,12 @@ export function buildItemPlan(
     }
     // Autres bons choix : ceux qui suivraient le mieux le build prévu.
     const planned = [...legendaryInPlan(), ...situational.map((x) => x.item)]
-    for (const s of rankNext(situational.length ? planned.slice(0, -1) : planned))
+    for (const s of rankNext(
+      situational.length ? planned.slice(0, -1) : planned,
+      [],
+      null,
+      ALT_ITEM_MIN
+    ))
       if (alternatives.length < 4 && !planned.some((t) => conflicts(t, s.item)))
         alternatives.push({ item: s.item, kind: 'situational', owned: false, reason: s.reason })
   } else {
@@ -1021,7 +1100,9 @@ export function buildItemPlan(
   // Familier de jungle : un seul par partie, choisi au départ. Celui qu'on a pris remplit l'étape,
   // même si ce n'est pas celui conseillé (Scorchclaw au lieu de Gustwalker) : on ne propose jamais
   // d'en racheter un autre. Sans familier une fois la partie lancée : étape retirée.
-  const ownedPet = ownedItems.find(isJunglePet)
+  const takenPet = opts.petTaken !== undefined ? gd.items.get(opts.petTaken) : undefined
+  const ownedPet =
+    ownedItems.find(isJunglePet) ?? (takenPet && isJunglePet(takenPet) ? takenPet : undefined)
   const petStep = pet ? steps.findIndex((s) => s.kind === 'starter' && s.item.id === pet.id) : -1
   // (aussi une fois le build lancé : l'étape montre le familier pris, pas celui d'une autre forme.)
   if (petStep >= 0 && ownedPet && !ownedNames.has(norm(steps[petStep].item.name)))
@@ -1035,8 +1116,23 @@ export function buildItemPlan(
   // Objet acheté qui a évolué : affiché sous sa forme actuelle.
   for (const s of steps) if (s.owned && evolved.has(s.item.id)) s.item = evolved.get(s.item.id)!
 
-  // Affichage : ce qui est déjà acheté d'abord, puis la suite dans l'ordre conseillé.
-  const ordered = [...steps.filter((s) => s.owned), ...steps.filter((s) => !s.owned)]
+  // Affichage : ce qui est déjà acheté d'abord, puis la suite dans l'ordre conseillé. Un objet prévu
+  // dont tous les composants sont déjà achetés passe en tête de la suite : il ne reste que le prix
+  // d'assemblage (avant le 28 décembre 2026, un Tueur de krakens aux trois composants achetés
+  // pouvait attendre derrière un autre objet).
+  const complete = (it: ItemInfo): boolean => {
+    if (!it.isLegendary || it.from.length < 2) return false
+    const need = new Map<number, number>()
+    for (const c of it.from) need.set(c, (need.get(c) ?? 0) + 1)
+    return [...need].every(([c, n]) => (inventory.get(c) ?? 0) >= n)
+  }
+  const todo = steps.filter((s) => !s.owned)
+  const ready = todo.findIndex((s) => complete(s.item))
+  if (ready > 0) {
+    const [step] = todo.splice(ready, 1)
+    todo.unshift({ ...step, reason: tr('composants déjà achetés', 'components already bought') })
+  }
+  const ordered = [...steps.filter((s) => s.owned), ...todo]
   steps.splice(0, steps.length, ...ordered)
 
   // Échange en fin de build : pour chaque objet possédé (hors deux premiers objets du cœur, objets
@@ -1203,7 +1299,14 @@ export function buildItemPlan(
 
   // « Si besoin » : jamais un objet déjà acheté.
   const shown = alternatives.filter((a) => !ownsId(a.item.id))
-  return { starter, steps, alternatives: shown, next, unresolved: Array.from(new Set(unresolved)) }
+  return {
+    starter,
+    steps,
+    alternatives: shown,
+    next,
+    unresolved: Array.from(new Set(unresolved)),
+    core: coreSteps.map((s) => s.item.id)
+  }
 }
 
 export interface PurchaseAlert {

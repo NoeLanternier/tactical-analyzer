@@ -37,6 +37,12 @@ counted.
   that form's options first (next-item measures mix both forms, so they used to suggest items from
   neither path); other items stay under "If needed". The post-game review judges your 1st item against
   the shared advice and the rest against the build of the form you took.
+  Safeguards: an item only enters the plan if players of that champion actually buy it (at least 50
+  purchases and 1% of them), a core item is only replaced by an item that at least 5% of that champion's
+  players build at that point, the displayed 2nd and 3rd items only change when another item clearly
+  beats them, the build family you started is the one where most of your gold already is (a
+  component shared by two items no longer switches it), and a planned item whose components you
+  all own comes first.
   Summoner spells are suggested too, from your direct opponent's type (ranged or melee, AP or AD) and
   the game. Once the build is complete, the
   build panel can suggest replacing an item that no longer fits the game (sell value and missing gold
@@ -44,7 +50,8 @@ counted.
   day's games (result shown in Settings), and is currently off on Summoner's Rift, where every sell-and-buy
   went with losing.
 - **Post-game review**: farm, gold and level against your direct opponent, build compared with the
-  suggestion at each purchase, deaths, objectives and vision, against benchmarks of your role and rank.
+  suggestion at each purchase, components sold without going into any item, deaths, objectives and
+  vision, against benchmarks of your role and rank.
   Ranked and normal games count together (same rules, same benchmarks; normal games are marked as such),
   so every reviewed game helps your ranked statistics. Custom games, games against AI and games smaller
   than 5v5 still get suggestions but are never counted.
@@ -71,8 +78,10 @@ The source of truth for the edition is `src/shared/edition.ts` (`RIOT_COMPLIANT 
 ## Privacy
 
 Everything stays on your computer: settings, post-game reviews (one small JSON file per game) and the
-cached meta files, and a small diagnostic log (`diagnostic.log`, at most about 1 MB). Nothing is sent
-anywhere; the app only downloads the public meta files and its own updates from GitHub.
+cached meta files, a small diagnostic log (`diagnostic.log`, at most about 1 MB) and a log of the advice
+the app showed (`journal-conseils.jsonl`: champion, item and rune ids only, at most 8 MB), used to check
+the advice against real games afterwards. Nothing is sent anywhere; the app only downloads the public
+meta files and its own updates from GitHub.
 
 ## Troubleshooting
 

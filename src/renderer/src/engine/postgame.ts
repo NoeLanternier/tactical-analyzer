@@ -1200,6 +1200,47 @@ export function repairStoredRoles(facts: GameFacts): GameFacts {
   return { ...facts, players, role }
 }
 
+/** L'objet se construit-il (directement ou non) à partir de ce composant ? */
+function buildsFromItem(gd: GameData, item: ItemInfo, componentId: number, depth = 0): boolean {
+  if (depth > 4) return false
+  return item.from.some((id) => {
+    if (id === componentId) return true
+    const sub = gd.items.get(id)
+    return sub ? buildsFromItem(gd, sub, componentId, depth + 1) : false
+  })
+}
+
+/**
+ * Composants revendus sans avoir servi (journal de partie) : retirés de l'inventaire sans qu'un
+ * objet qui les contient soit acheté au même moment. Familier, balises, consommables et objets à
+ * moins de 300 po ignorés. Chacun fait perdre 30 % de son prix.
+ */
+export function soldComponents(
+  gd: GameData,
+  facts: GameFacts,
+  pid = facts.me
+): { t: number; item: ItemInfo }[] {
+  const mine = facts.items.filter(([, p]) => p === pid)
+  const out: { t: number; item: ItemInfo }[] = []
+  for (const [t, , id, op] of mine) {
+    if (op !== 0) continue
+    const it = gd.items.get(id)
+    if (
+      !it ||
+      it.total < 300 ||
+      it.isLegendary ||
+      it.tags.some((x) => x === 'Consumable' || x === 'Trinket' || x === 'Jungle')
+    )
+      continue
+    const combined = mine.some(([t2, , id2, op2]) => {
+      const into = op2 === 1 && Math.abs(t2 - t) <= 3 ? gd.items.get(id2) : undefined
+      return !!into && buildsFromItem(gd, into, id)
+    })
+    if (!combined) out.push({ t, item: it })
+  }
+  return out
+}
+
 export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): GameReport {
   const facts = foldEvolutions(cleanStoredItems(stored), gd)
   const me = facts.players.find((p) => p.pid === facts.me)!
@@ -1402,6 +1443,24 @@ export function analyzeGame(gd: GameData, catalog: Catalog, stored: GameFacts): 
       })
     }
     if (secondItemMin !== null) sub.build.push(rate(secondItemMin, bench.secondItem, true))
+    // Composants revendus sans avoir servi : de l'or perdu (30 % de leur prix), souvent après un
+    // changement de direction en cours de build.
+    const sold = soldComponents(gd, facts)
+    if (sold.length) {
+      const lost = Math.round(sold.reduce((a, x) => a + x.item.total, 0) * 0.3)
+      const names = [...new Set(sold.map((x) => x.item.label))].join(', ')
+      push({
+        id: 'components-sold',
+        cat: 'build',
+        tone: 'bad',
+        title: tr(`Composants revendus : ${names}`, `Components sold: ${names}`),
+        detail: tr(
+          `Environ ${gold(lost)} perdus : ils n’ont servi à aucun objet. Terminer l’objet commencé évite cette perte.`,
+          `About ${gold(lost)} lost: they went into no item. Finishing the item you started avoids this.`
+        ),
+        impact: 0.35 + Math.min(0.25, lost / 2000)
+      })
+    }
   }
 
   // Conformité aux conseils de l'app, achat par achat (inventaires reconstitués).

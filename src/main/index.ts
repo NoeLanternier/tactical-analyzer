@@ -25,6 +25,7 @@ import { listReports, reportsDir, saveReport } from './reports'
 import { loadQuestState, saveQuestState } from './quests'
 import * as fs from 'fs'
 import { JournalRecorder } from './journal'
+import { appendAdvice } from './adviceLog'
 import { langFromLocale, setLang, tr, type Lang } from '../shared/i18n'
 import { loadMetaText, saveMetaText } from './metaCache'
 import { diag } from './diag'
@@ -415,6 +416,8 @@ function registerIpc(): void {
   ipcMain.handle('save-report', (_e, gameId: number, facts: unknown) =>
     saveReport(Number(gameId), facts)
   )
+  // Journal des conseils affichés (vérification de l'app sur les vraies parties).
+  ipcMain.on('log-advice', (_e, entry: unknown) => appendAdvice(entry))
   ipcMain.handle('get-quest-state', () => loadQuestState())
   ipcMain.handle('save-quest-state', (_e, state: unknown) => saveQuestState(state))
   ipcMain.on('open-reports-folder', () => {

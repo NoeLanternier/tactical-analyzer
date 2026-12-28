@@ -47,6 +47,21 @@ export interface DraftState {
   timerPhase: string
 }
 
+/**
+ * Conseil affiché par l'app, enregistré quand il change (journal-conseils.jsonl) : draft, runes
+ * envoyées, build retenu, plan d'objets. Identifiants seulement (champions, objets, runes).
+ */
+export interface AdviceLogEntry {
+  /** Heure (ms depuis 1970). */
+  at: number
+  /** Phase du client (ChampSelect, InProgress…). */
+  phase: string
+  /** Temps de jeu (s), en partie. */
+  gameTime?: number
+  kind: 'draft' | 'runes' | 'build' | 'plan'
+  data: Record<string, unknown>
+}
+
 /** File de la partie en cours (salon, sélection ou partie), lue dans le client. */
 export interface GameQueue {
   queueId: number
@@ -414,6 +429,8 @@ export interface TactiqueApi {
   /** Bilans enregistrés (données compactes de chaque partie), les plus récents d'abord. */
   listReports: () => Promise<unknown[]>
   saveReport: (gameId: number, facts: unknown) => Promise<ActionResult>
+  /** Journal des conseils affichés (journal-conseils.jsonl), une ligne par changement. */
+  logAdvice: (entry: AdviceLogEntry) => void
   openReportsFolder: () => void
   /** Quêtes (édition personnelle) : progression enregistrée, null si jamais activées. */
   getQuestState: () => Promise<unknown>

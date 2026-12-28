@@ -63,6 +63,7 @@ const api: TactiqueApi = {
   getGameDetails: (gameId) => ipcRenderer.invoke('get-game-details', gameId),
   listReports: () => ipcRenderer.invoke('list-reports'),
   saveReport: (gameId, facts) => ipcRenderer.invoke('save-report', gameId, facts),
+  logAdvice: (entry) => ipcRenderer.send('log-advice', entry),
   openReportsFolder: () => ipcRenderer.send('open-reports-folder'),
   getQuestState: () => ipcRenderer.invoke('get-quest-state'),
   saveQuestState: (state) => ipcRenderer.invoke('save-quest-state', state),

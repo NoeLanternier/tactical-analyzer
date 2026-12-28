@@ -17,6 +17,7 @@ import {
 import {
   computeDraftAdvice,
   findEnemyJungler,
+  pickVerdict,
   type DraftAdvice,
   type PersonalRecord
 } from '../engine/draftAdvice'
@@ -45,6 +46,7 @@ import { norm } from '../engine/normalize'
 import { formLabel } from '../engine/forms'
 import {
   buildItemPlan,
+  isJunglePet,
   purchaseAlert,
   toItemSet,
   type ItemPlan,
@@ -61,6 +63,7 @@ import { META_PATCH, type FormKey, type JunglerBuild } from '../data/junglers'
 import { liveNudges, type Nudge } from '../engine/learning'
 import { DEFAULT_BENCH_BY_ROLE } from '../engine/postgame'
 import { useReview, type ReviewState } from './useReview'
+import { useAdviceLog } from './useAdviceLog'
 import { useRemoteMeta } from './useRemoteMeta'
 import {
   gameTypeOf,
@@ -203,6 +206,15 @@ export function useTactique(): TactiqueState {
   const [live, setLive] = useState<LiveGameData | null>(null)
   const [queue, setQueue] = useState<GameQueue>(NO_QUEUE)
   const [formPickState, setFormPickState] = useState<{ champ: number; form: FormKey } | null>(null)
+  // Ce que le plan d'objets a affiché dans cette partie (champion, 2e et 3e objets du cœur,
+  // familier pris) : le plan ne change pas d'objet sans raison nette, et garde le familier pris
+  // une fois évolué.
+  const [shown, setShown] = useState<{
+    champ: number
+    second?: number
+    third?: number
+    pet?: number
+  } | null>(null)
   const [riot, setRiot] = useState<{ key: number; pages: RecommendedRunePage[] }>({
     key: 0,
     pages: []
@@ -246,6 +258,7 @@ export function useTactique(): TactiqueState {
         appliedRunes.current = ''
         appliedItemSet.current = ''
         setFormPickState(null)
+        setShown(null)
       }
       setPhase(p)
     }
@@ -684,7 +697,10 @@ export function useTactique(): TactiqueState {
             learned,
             catalog.itemCounters,
             tw(catalog.tuning, 'counter'),
-            catalog.nextModel
+            catalog.nextModel,
+            shown && champ && shown.champ === champ.key
+              ? { previous: { second: shown.second, third: shown.third }, petTaken: shown.pet }
+              : {}
           )
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lang : les textes calculés suivent la langue
@@ -698,9 +714,33 @@ export function useTactique(): TactiqueState {
       catalog.itemCounters,
       catalog.tuning,
       catalog.nextModel,
+      shown,
+      champ,
       lang
     ]
   )
+  // Mémorise le cœur affiché et le familier pris (seulement en partie : avant, rien n'est figé).
+  // (mise à jour pendant le rendu : le plan est recalculé une fois avec, puis ne change plus.)
+  if (plan && champ && me && gd) {
+    const pet = me.items.find((i) => {
+      const it = gd.items.get(i.itemID)
+      return !!it && isJunglePet(it)
+    })?.itemID
+    const same = !!shown && shown.champ === champ.key
+    const next = {
+      champ: champ.key,
+      second: plan.core[1],
+      third: plan.core[2],
+      pet: pet ?? (same ? shown.pet : undefined)
+    }
+    if (
+      !same ||
+      shown.second !== next.second ||
+      shown.third !== next.third ||
+      shown.pet !== next.pet
+    )
+      setShown(next)
+  }
 
   const bench =
     (champ && catalog.benchmarks?.[champ.id]) ??
@@ -798,6 +838,75 @@ export function useTactique(): TactiqueState {
   const saveSettings = async (s: Settings): Promise<void> => {
     setSettings(await window.api.saveSettings(s))
   }
+
+  // Journal des conseils affichés (identifiants seulement) : draft, runes, build, plan d'objets.
+  const draftLog = useMemo(() => {
+    if (!advice || !draft.localChampId) return null
+    const mine = gd?.champions.get(draft.localChampId)
+    const v = mine ? pickVerdict(advice, mine) : null
+    return {
+      champ: draft.localChampId,
+      allies: draft.allyIds,
+      enemies: draft.enemyIds,
+      bans: draft.bannedIds,
+      enemyJungler: advice.enemyJungler?.key ?? null,
+      verdict: v?.pick
+        ? { level: v.level, rank: v.pick.rank, total: v.total, gap: +v.gap.toFixed(4) }
+        : null,
+      top: advice.ranking.slice(0, 5).map((x) => [x.champ.key, +x.winRate.toFixed(4)])
+    }
+  }, [advice, draft, gd])
+  useAdviceLog('draft', draftLog, phase)
+  useAdviceLog(
+    'runes',
+    runePage && champ
+      ? {
+          champ: champ.key,
+          ids: runePage.payload.selectedPerkIds,
+          primary: runePage.payload.primaryStyleId,
+          sub: runePage.payload.subStyleId,
+          source: runePage.source
+        }
+      : null,
+    phase
+  )
+  useAdviceLog(
+    'build',
+    build && champ && phase !== 'None' && phase !== 'Lobby'
+      ? {
+          champ: champ.key,
+          variant: variant?.chosen?.variant.key ?? null,
+          form: variant?.form
+            ? [variant.form.key, variant.form.source, variant.form.pending]
+            : null,
+          locked: variant?.locked ?? false,
+          enemyJungler: enemyJungler?.key ?? null,
+          core: build.core,
+          boots: build.boots,
+          pet: build.pet ?? null,
+          skills: build.skills,
+          role,
+          meta: metaLevel === 'gold' && goldReady ? 'gold' : 'master',
+          metaAt: (metaLevel === 'gold' && goldReady ? gold : master)?.info?.generatedAt ?? null
+        }
+      : null,
+    phase
+  )
+  const planLog = useMemo(
+    () =>
+      plan && champ && me
+        ? {
+            champ: champ.key,
+            steps: plan.steps.map((x) => [x.item.id, x.kind, x.owned ? 1 : 0, x.swapped ? 1 : 0]),
+            core: plan.core,
+            next: plan.next ? [plan.next.item.id, plan.next.component?.id ?? null] : null,
+            alts: plan.alternatives.map((x) => x.item.id),
+            inv: me.items.map((i) => i.itemID)
+          }
+        : null,
+    [plan, champ, me]
+  )
+  useAdviceLog('plan', planLog, phase, live?.gameTime)
 
   return {
     lang,
