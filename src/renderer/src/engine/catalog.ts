@@ -24,6 +24,7 @@ import { norm } from './normalize'
 import { resolveSpec } from './runes'
 import { profileOf, type MeasuredProfiles } from './threat'
 import { tr } from '../../../shared/i18n'
+import { isLane, ROLES, type Lane } from './role'
 import { parseTuning, type EngineTuning } from './tuning'
 import { parseFit, parsePriors, type Priors, type TeamFit } from './stats'
 import { parseAdvice, parseNext, parseNextModel, type NextModel } from './nextItems'
@@ -119,6 +120,32 @@ export interface Catalog {
    */
   threats?: Record<string, [number, number, number?]>
   threatGames?: number
+  /** Poste de la méta (ses statistiques de champions sont celles de ce poste). */
+  role?: Lane
+  /**
+   * Parties de chaque champion à chaque poste (meta.positions, depuis le 28 décembre 2026) : sert
+   * à attribuer les postes des deux équipes (voir teamRoles).
+   */
+  positions?: Record<string, Partial<Record<Lane, number>>>
+}
+
+/** Postes de chaque champion : { roles: [postes], champs: { Trundle: [parties par poste] } }. */
+export function parsePositions(raw: unknown): Catalog['positions'] | undefined {
+  const r = raw as { roles?: unknown; champs?: unknown } | null
+  if (!r || !Array.isArray(r.roles) || !r.champs || typeof r.champs !== 'object') return undefined
+  const roles = r.roles.map((x) => (isLane(String(x)) ? (String(x) as Lane) : null))
+  if (!roles.every((x) => x) || new Set(roles).size !== roles.length) return undefined
+  const out: NonNullable<Catalog['positions']> = {}
+  for (const [champ, games] of Object.entries(r.champs as Record<string, unknown>)) {
+    if (!Array.isArray(games) || games.length !== roles.length) continue
+    const row: Partial<Record<Lane, number>> = {}
+    roles.forEach((role, i) => {
+      const n = Number(games[i])
+      if (Number.isFinite(n) && n >= 0) row[role!] = n
+    })
+    if (Object.keys(row).length === roles.length) out[champ] = row
+  }
+  return Object.keys(out).length && ROLES.some((x) => roles.includes(x)) ? out : undefined
 }
 
 export interface BacktestCell {
@@ -335,7 +362,9 @@ export function mergeOverride(
       priors: priors ?? base.priors,
       fit: parseFit(raw?.fit) ?? base.fit,
       threats: threats ?? base.threats,
-      threatGames: threats ? (sampleGames ?? undefined) : base.threatGames
+      threatGames: threats ? (sampleGames ?? undefined) : base.threatGames,
+      role: isLane(raw?.role) ? raw.role : base.role,
+      positions: parsePositions(raw?.positions) ?? base.positions
     },
     accepted,
     rejected,

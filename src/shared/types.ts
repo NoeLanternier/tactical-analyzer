@@ -40,6 +40,14 @@ export interface DraftState {
   enemyIds: number[]
   /** Champions bannis (des deux équipes). */
   bannedIds: number[]
+  /**
+   * Équipe alliée, joueur local compris, dans l'ordre du client : champion (0 tant qu'il n'est pas
+   * choisi), poste attribué (vide hors classée et sélection à postes), Châtiment (null : sorts
+   * inconnus).
+   */
+  team?: { champ: number; position: string; smite: boolean | null; local: boolean }[]
+  /** Équipe adverse : champion confirmé et poste quand le client le donne (rarement). */
+  foes?: { champ: number; position: string }[]
   /** C'est au joueur local de bannir / de choisir maintenant. */
   banTurn: boolean
   pickTurn: boolean
@@ -49,7 +57,8 @@ export interface DraftState {
 
 /**
  * Conseil affiché par l'app, enregistré quand il change (journal-conseils.jsonl) : draft, runes
- * envoyées, build retenu, plan d'objets. Identifiants seulement (champions, objets, runes).
+ * envoyées, build retenu, plan d'objets, postes des deux équipes. Identifiants seulement
+ * (champions, objets, runes).
  */
 export interface AdviceLogEntry {
   /** Heure (ms depuis 1970). */
@@ -58,7 +67,7 @@ export interface AdviceLogEntry {
   phase: string
   /** Temps de jeu (s), en partie. */
   gameTime?: number
-  kind: 'draft' | 'runes' | 'build' | 'plan'
+  kind: 'draft' | 'runes' | 'build' | 'plan' | 'roles'
   data: Record<string, unknown>
 }
 

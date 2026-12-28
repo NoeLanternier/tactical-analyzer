@@ -64,6 +64,7 @@ import { liveNudges, type Nudge } from '../engine/learning'
 import { DEFAULT_BENCH_BY_ROLE } from '../engine/postgame'
 import { useReview, type ReviewState } from './useReview'
 import { useAdviceLog } from './useAdviceLog'
+import { describeTeam, type RoleMember, type TeamRoles } from '../engine/teamRoles'
 import { useRemoteMeta } from './useRemoteMeta'
 import {
   gameTypeOf,
@@ -76,6 +77,7 @@ import {
   clientPosition,
   detectRole,
   readRole,
+  roleFromPosition,
   roleLabel,
   roleMetaUrl,
   saveRole,
@@ -129,6 +131,11 @@ export interface TactiqueState {
   genericBuild: boolean
   /** Départ conseillé et autres départs possibles (hors jungle). */
   startPlan: StartPlan | null
+  /**
+   * Postes des deux équipes (sélection, puis partie) : poste retenu, probabilité, poste sûr (donné
+   * par le client ou le jeu, ou Châtiment).
+   */
+  teams: TeamRoles | null
   /** Famille de build choisie quand le champion en a plusieurs en Master+ (forme pour Kayn). */
   variant: VariantChoice | null
   /** Forme choisie par le joueur (champion à formes : Kayn), null : automatique. */
@@ -518,19 +525,60 @@ export function useTactique(): TactiqueState {
   // Jungler adverse (sélection ou partie) et adaptation des runes, bottes, familier et compétences.
   // Adversaire direct : en partie, l'adversaire au même poste (quand le jeu le donne) ; sinon celui
   // qui joue le plus souvent ce poste parmi les adversaires visibles.
+  // Postes des deux équipes (voir teamRoles) : en partie, postes et sorts donnés par le jeu ; en
+  // sélection, postes attribués et sorts des alliés, champions adverses confirmés.
+  const teamMembers = useMemo((): { allies: RoleMember[]; enemies: RoleMember[] } | null => {
+    // (Faille seulement : les modes n'ont pas de postes.)
+    if (!gd || !supported) return null
+    if (live && liveMe && live.allPlayers.length) {
+      const member = (p: LivePlayer): RoleMember => ({
+        champ: champFromLive(gd, p.rawChampionName, p.championName) ?? null,
+        position: roleFromPosition(p.position),
+        smite: p.spells?.length ? p.spells.some((x) => /smite/i.test(x)) : undefined
+      })
+      return {
+        allies: live.allPlayers.filter((p) => p.team === liveMe.team).map(member),
+        enemies: live.allPlayers.filter((p) => p.team !== liveMe.team).map(member)
+      }
+    }
+    if (!draft.team?.length && !draft.enemyIds.length) return null
+    const allies: RoleMember[] = (draft.team ?? []).map((p) => ({
+      champ: (p.local ? champ : null) ?? gd.champions.get(p.champ) ?? null,
+      position: roleFromPosition(p.position) ?? (p.local ? role : null),
+      smite: p.smite ?? undefined
+    }))
+    const foes = draft.foes?.length
+      ? draft.foes.filter((f) => f.champ > 0)
+      : draft.enemyIds.map((id) => ({ champ: id, position: '' }))
+    const enemies: RoleMember[] = foes
+      .map((f) => ({
+        champ: gd.champions.get(f.champ) ?? null,
+        position: roleFromPosition(f.position)
+      }))
+      .filter((m) => m.champ)
+    return { allies, enemies }
+  }, [gd, live, liveMe, draft, champ, role, supported])
+  const teams = useMemo(
+    (): TeamRoles | null =>
+      teamMembers
+        ? {
+            allies: describeTeam(catalog, teamMembers.allies, catalog.role ?? role),
+            enemies: describeTeam(catalog, teamMembers.enemies, catalog.role ?? role)
+          }
+        : null,
+    [teamMembers, catalog, role]
+  )
   const enemyJungler = useMemo(() => {
     if (!threat || !gd) return null
-    const myPos = liveMe?.position
-    if (live && myPos && liveMe) {
-      const foe = live.allPlayers.find((p) => p.team !== liveMe.team && p.position === myPos)
-      const champ = foe ? champFromLive(gd, foe.rawChampionName, foe.championName) : null
-      if (champ) return champ
-    }
-    return findEnemyJungler(
-      catalog,
-      threat.enemies.map((e) => e.champ)
+    return (
+      teams?.enemies.opponent(role) ??
+      findEnemyJungler(
+        catalog,
+        threat.enemies.map((e) => e.champ),
+        role
+      )
     )
-  }, [catalog, threat, gd, live, liveMe])
+  }, [catalog, threat, gd, teams, role])
   // Forme choisie par le joueur (Kayn), pour ce champion seulement.
   const formPick =
     formPickState && champ && formPickState.champ === champ.key ? formPickState.form : null
@@ -907,9 +955,21 @@ export function useTactique(): TactiqueState {
     [plan, champ, me]
   )
   useAdviceLog('plan', planLog, phase, live?.gameTime)
+  // Postes des deux équipes : [champion, poste, probabilité, sûr], comparés après la partie aux
+  // postes de l'historique (analyse nocturne).
+  const rolesLog = useMemo(() => {
+    if (!teams) return null
+    const side = (t: TeamRoles['allies']): (number | string | null)[][] =>
+      t.players
+        .filter((p) => p.champ)
+        .map((p) => [p.champ!.key, p.role, +p.prob.toFixed(2), p.sure ? 1 : 0])
+    return { live: !!live, allies: side(teams.allies), enemies: side(teams.enemies) }
+  }, [teams, live])
+  useAdviceLog('roles', rolesLog, phase, live?.gameTime)
 
   return {
     lang,
+    teams,
     gd,
     loadError,
     catalog,

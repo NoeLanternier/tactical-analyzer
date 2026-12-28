@@ -7,6 +7,8 @@ import type { SituationContext } from '../data/junglers'
 import { fmtNumber, fmtPct, tr } from '../../../shared/i18n'
 import { tw } from './tuning'
 import { DEFAULT_PRIORS, clamp, logit, shrunk as bayes, sigmoid } from './stats'
+import { roleFromPosition, type Lane } from './role'
+import { assignTeamRoles, playerAt } from './teamRoles'
 
 // Conseils de pick et de ban pour le poste joué, à partir des statistiques du patch :
 // - taux de victoire de chaque champion à ce poste ;
@@ -131,38 +133,23 @@ const OTHER_ROLE_BAN = 0.25
 /** Part des parties où l'adversaire choisit un contre quand on se dévoile tôt. */
 const COUNTER_PICK_RATE = 0.35
 
-/** Équipe adverse complète : part de jungle minimale du jungler supposé. */
-const FULL_TEAM_JUNGLE_SHARE = 0.1
-
-/** Part des parties d'un champion jouées en jungle (null si inconnue). */
-function jungleShare(catalog: Catalog, c: ChampInfo): number | null {
-  const jungle = catalog.junglerStats?.[c.id]?.games ?? 0
-  const all = catalog.profiles?.[c.id]?.games ?? 0
-  if (all < 50) return null
-  return Math.min(1, jungle / all)
-}
-
 /**
- * Jungler adverse parmi les champions adverses visibles : celui qui joue le plus souvent jungle.
- * Tant qu'aucun d'eux n'est un jungler habituel, il est considéré comme pas encore choisi.
+ * Adversaire direct parmi les champions adverses visibles (le jungler adverse pour un jungler, le
+ * joueur d'en face sinon) : les postes des adversaires sont attribués ensemble (voir teamRoles).
+ * Équipe incomplète : seulement s'il est probable à au moins 50 %, sinon il est considéré comme
+ * pas encore choisi. Avant le 28 décembre 2026 : le champion qui jouait le plus souvent ce poste,
+ * à partir de 35 % de ses parties (Trundle, 31 % en jungle, n'était pas reconnu).
  */
-export function findEnemyJungler(catalog: Catalog, enemies: ChampInfo[]): ChampInfo | null {
-  const stats = catalog.junglerStats ?? {}
-  const candidates = enemies.filter((c) => (stats[c.id]?.games ?? 0) >= 100)
-  if (!candidates.length) return null
-  const shares = candidates.map((c) => ({ c, share: jungleShare(catalog, c) }))
-  if (shares.some((x) => x.share !== null)) {
-    const ranked = shares.filter((x) => x.share !== null).sort((a, b) => b.share! - a.share!)
-    const best = ranked.find((x) => x.share! >= 0.35)
-    if (best) return best.c
-    // Équipe adverse complète : le jungler est forcément l'un d'eux, celui qui joue le plus souvent
-    // jungle (Trundle : 31 % de ses parties en jungle, il n'était pas reconnu avant le 28 décembre
-    // 2026).
-    if (enemies.length >= 5 && ranked[0] && ranked[0].share! >= FULL_TEAM_JUNGLE_SHARE)
-      return ranked[0].c
-    return null
-  }
-  return candidates.sort((a, b) => (stats[b.id]?.games ?? 0) - (stats[a.id]?.games ?? 0))[0]
+export function findEnemyJungler(
+  catalog: Catalog,
+  enemies: ChampInfo[],
+  role: Lane | null = null
+): ChampInfo | null {
+  if (!enemies.length) return null
+  const target = role ?? catalog.role ?? 'jungle'
+  const members = enemies.map((champ) => ({ champ }))
+  const assignment = assignTeamRoles(catalog, members, catalog.role ?? target)
+  return playerAt(assignment, members, target)?.champ ?? null
 }
 
 interface PairEffect {
@@ -212,7 +199,7 @@ export function computeDraftAdvice(
     ids.map((k) => gd.champions.get(k)).filter((c): c is ChampInfo => !!c)
   const enemies = toChamps(draft.enemyIds)
   const allies = toChamps(draft.allyIds)
-  const enemyJungler = findEnemyJungler(catalog, enemies)
+  const enemyJungler = findEnemyJungler(catalog, enemies, roleFromPosition(draft.position))
   const otherEnemies = enemies.filter((c) => c !== enemyJungler)
 
   // Équilibre de dégâts et ligne de front de l'équipe alliée.

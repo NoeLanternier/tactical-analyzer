@@ -193,6 +193,21 @@ export class LcuService extends EventEmitter {
       // Les intentions de pick adverses ne sont pas visibles : on ne lit que les choix confirmés.
       enemyIds: theirTeam.map((p) => p.championId || 0).filter((id: number) => id > 0),
       bannedIds: [...bannedIds],
+      // Postes des deux équipes (voir teamRoles) : poste attribué et sorts des alliés, visibles en
+      // sélection ; les sorts adverses ne le sont pas.
+      team: myTeam.map((p) => {
+        const spells = [Number(p.spell1Id) || 0, Number(p.spell2Id) || 0]
+        return {
+          champ: Number(p.championId || p.championPickIntent || 0),
+          position: String(p.assignedPosition || '').toLowerCase(),
+          smite: spells.some((x) => x > 0) ? spells.includes(SMITE_ID) : null,
+          local: p.cellId === localCellId
+        }
+      }),
+      foes: theirTeam.map((p) => ({
+        champ: Number(p.championId || 0),
+        position: String(p.assignedPosition || '').toLowerCase()
+      })),
       banTurn: inProgress('ban'),
       pickTurn: inProgress('pick'),
       timerPhase: String(data.timer?.phase ?? '')

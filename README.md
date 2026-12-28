@@ -43,6 +43,11 @@ counted.
   beats them, the build family you started is the one where most of your gold already is (a
   component shared by two items no longer switches it), and a planned item whose components you
   all own comes first.
+  Roles of both teams are assigned together (each team gets one player per role): Smite first, then
+  the role given by the client (your allies, in champion select) or by the game (everyone, from the
+  loading screen), then how often each champion plays each role (measured on collected games). Enemy
+  roles are therefore likely during champion select (the client hides them) and certain in game; the
+  Analysis tab shows them, with the probability while they are not certain.
   Summoner spells are suggested too, from your direct opponent's type (ranged or melee, AP or AD) and
   the game. Once the build is complete, the
   build panel can suggest replacing an item that no longer fits the game (sell value and missing gold

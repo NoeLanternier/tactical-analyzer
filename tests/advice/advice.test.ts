@@ -241,8 +241,10 @@ test('draft : jungler adverse reconnu quand l’équipe est complète', () => {
     profiles: { Trundle: { games: 13099 }, Yorick: { games: 16939 }, Jhin: { games: 61048 } }
   } as unknown as Catalog
   const C = (id: string): any => gd.championsById.get(id)!
-  // Trundle : 31 % de ses parties en jungle.
-  assert.equal(findEnemyJungler(catalog, [C('Trundle'), C('Yorick')]), null)
+  // Trundle : 31 % de ses parties en jungle. Seul : sans doute pas le jungler (pas encore choisi) ;
+  // avec Yorick (top), si.
+  assert.equal(findEnemyJungler(catalog, [C('Trundle')]), null)
+  assert.equal(findEnemyJungler(catalog, [C('Trundle'), C('Yorick')])?.id, 'Trundle')
   assert.equal(
     findEnemyJungler(catalog, ['Yorick', 'Trundle', 'Mel', 'Jhin', 'Lux'].map(C))?.id,
     'Trundle'

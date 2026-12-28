@@ -3,9 +3,10 @@ import * as fs from 'fs'
 import * as path from 'path'
 import type { AdviceLogEntry } from '../shared/types'
 
-// Journal des conseils affichés : runes envoyées, draft, build et plan d'objets, une ligne JSON par
-// changement (journal-conseils.jsonl, dans le dossier de l'app). Il sert à vérifier l'app après
-// coup sur les vraies parties : les bilans gardent ce qui s'est passé, pas ce que l'app conseillait.
+// Journal des conseils affichés : runes envoyées, draft, build, plan d'objets et postes des deux
+// équipes, une ligne JSON par changement (journal-conseils.jsonl, dans le dossier de l'app). Il sert
+// à vérifier l'app après coup sur les vraies parties : les bilans gardent ce qui s'est passé, pas ce
+// que l'app conseillait.
 
 /** Au-delà, l'ancien journal devient journal-conseils.old.jsonl (le précédent est remplacé). */
 const MAX_BYTES = 8 * 1024 * 1024
@@ -14,7 +15,7 @@ export function adviceLogFile(): string {
   return path.join(app.getPath('userData'), 'journal-conseils.jsonl')
 }
 
-const KINDS = new Set(['draft', 'runes', 'build', 'plan'])
+const KINDS = new Set(['draft', 'runes', 'build', 'plan', 'roles'])
 
 export function appendAdvice(entry: unknown): void {
   try {

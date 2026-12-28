@@ -4,6 +4,8 @@ import type { TactiqueState } from '../hooks/useTactique'
 import { champIcon } from '../engine/gameData'
 import { Card, Chip, Meter } from './ui'
 import { fmtNumber, fmtPct, tr } from '../../../shared/i18n'
+import { ROLES, roleLabel, type Lane } from '../engine/role'
+import type { TeamSide } from '../engine/teamRoles'
 
 export function AnalysisTab({ t }: { t: TactiqueState }): ReactElement | null {
   const { gd, threat } = t
@@ -110,8 +112,9 @@ export function AnalysisTab({ t }: { t: TactiqueState }): ReactElement | null {
 
       <Card title={tr('Adversaires', 'Enemies')}>
         <ul className="flex flex-col gap-1.5">
-          {threat.enemies.map((e) => (
+          {byRole(threat.enemies, t.teams?.enemies).map(({ e, slot }) => (
             <li key={e.champ.id} className="flex items-center gap-2 text-[11px]">
+              <RoleChip slot={slot} direct={!!slot && slot.role === t.role} />
               <img src={champIcon(v, e.champ.id)} className="h-6 w-6 rounded" alt="" />
               <span className="flex-1 truncate text-slate-200">{e.champ.label}</span>
               {threat.live && <span className="tabular-nums text-slate-400">{e.kda}</span>}
@@ -126,7 +129,74 @@ export function AnalysisTab({ t }: { t: TactiqueState }): ReactElement | null {
             </li>
           ))}
         </ul>
+        <RolesNote side={t.teams?.enemies} live={threat.live} />
       </Card>
+
+      {!!t.teams?.allies.players.some((p) => p.champ) && (
+        <Card title={tr('Ton équipe', 'Your team')}>
+          <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
+            {sortSlots(t.teams.allies.players).map((slot, i) =>
+              slot.champ ? (
+                <li key={`${slot.champ.id}-${i}`} className="flex items-center gap-1.5 text-[11px]">
+                  <RoleChip slot={slot} direct={false} />
+                  <img src={champIcon(v, slot.champ.id)} className="h-5 w-5 rounded" alt="" />
+                  <span className="text-slate-300">{slot.champ.label}</span>
+                </li>
+              ) : null
+            )}
+          </ul>
+        </Card>
+      )}
     </div>
+  )
+}
+
+type Slot = TeamSide['players'][number]
+
+const roleIndex = (r: Lane | null): number => (r ? ROLES.indexOf(r) : ROLES.length)
+const sortSlots = (slots: Slot[]): Slot[] =>
+  [...slots].sort((a, b) => roleIndex(a.role) - roleIndex(b.role))
+
+/** Adversaires dans l'ordre des postes (top, jungle, milieu, tireur, support). */
+function byRole<T extends { champ: { key: number } }>(
+  enemies: T[],
+  side: TeamSide | undefined
+): { e: T; slot: Slot | null }[] {
+  return enemies
+    .map((e) => ({ e, slot: side?.players.find((p) => p.champ?.key === e.champ.key) ?? null }))
+    .sort((a, b) => roleIndex(a.slot?.role ?? null) - roleIndex(b.slot?.role ?? null))
+}
+
+/**
+ * Poste d'un joueur : sûr (donné par le client ou le jeu, ou Châtiment), sinon probable avec sa
+ * probabilité. `direct` : ton adversaire direct.
+ */
+function RoleChip({ slot, direct }: { slot: Slot | null; direct: boolean }): ReactElement {
+  if (!slot?.role) return <span className="w-14 shrink-0" />
+  const unsure = !slot.sure && slot.prob < 0.95
+  return (
+    <span className="w-14 shrink-0">
+      <Chip tone={direct ? 'red' : 'slate'}>
+        {roleLabel(slot.role)}
+        {unsure ? ` ${fmtPct(slot.prob)}` : ''}
+      </Chip>
+    </span>
+  )
+}
+
+function RolesNote({ side, live }: { side?: TeamSide; live: boolean }): ReactElement | null {
+  if (!side || !side.players.some((p) => p.role && !p.sure && p.prob < 0.95)) return null
+  return (
+    <p className="mt-2 text-[9px] leading-snug text-slate-500">
+      {live
+        ? tr(
+            'Postes sans indication du jeu : déduits du Châtiment et des postes habituels de chaque champion.',
+            'Roles not given by the game: inferred from Smite and each champion’s usual roles.'
+          )
+        : tr(
+            'Postes adverses probables (le client ne les montre pas en sélection), d’après les postes habituels des cinq champions ensemble. Ils deviennent sûrs au lancement de la partie.',
+            'Likely enemy roles (the client hides them in champion select), from the usual roles of the five champions together. They become certain once the game starts.'
+          )}
+    </p>
   )
 }
