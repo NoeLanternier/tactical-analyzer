@@ -734,6 +734,19 @@ export function buildItemPlan(
     const mean = values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0
     // Objet jamais acheté à ce stade par ce champion : derrière tous les objets mesurés.
     const floor = values.length ? NEXT_SCALE * (Math.min(...values) - mean) - 0.2 : 0
+    // Composants réservés : ceux qui servent à un objet prévu avant celui-ci et pas encore acheté
+    // (Marteau de Caulfield pour l'Éclipse, Sceau d'acier pour l'Ange gardien) ne comptent pas
+    // comme un début de l'objet suivant. Avant (29 décembre 2026, Lee Sin), la Danse de la mort
+    // remplaçait le Couperet noir dès que l'un d'eux était en inventaire, puis le rendait.
+    const reserved = new Map<number, number>()
+    for (const t of taken) {
+      if (ownsId(t.id)) continue
+      for (const x of startedComponents)
+        if (buildsFrom(gd, t, x.id)) reserved.set(x.id, (reserved.get(x.id) ?? 0) + 1)
+    }
+    const unreserved = startedComponents.filter(
+      (x) => (inventory.get(x.id) ?? 0) > (reserved.get(x.id) ?? 0)
+    )
     return usable
       .map((c) => {
         const p = partsOf(c)
@@ -741,7 +754,7 @@ export function buildItemPlan(
         const part = e
           ? Math.max(-NEXT_CAP, Math.min(NEXT_CAP, NEXT_SCALE * (nextScore(e, nextModel) - mean)))
           : Math.max(-NEXT_CAP, floor)
-        const startedComp = startedComponents.find((x) => buildsFrom(gd, c, x.id))
+        const startedComp = unreserved.find((x) => buildsFrom(gd, c, x.id))
         const defense = defenseOf(c)
         // Adversaires précis : écart mesuré × coefficient du réglage, en victoires comme le reste
         // (le facteur 6 d'avant, écrit à la main, les comptait quatre fois moins).

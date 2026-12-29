@@ -310,3 +310,29 @@ test('objet aux composants tous achetés : terminé en priorité', () => {
   assert.equal(plan.next?.item.name, 'Kraken Slayer')
   assert.equal(plan.next?.remaining, 325)
 })
+
+test('cœur : un composant du 1er objet ne fait pas changer les objets suivants', () => {
+  // (29 décembre 2026, Lee Sin : Marteau de Caulfield acheté pour l'Éclipse, puis Sceau d'acier
+  // pour l'Ange gardien ; la Danse de la mort, qui en est faite aussi, remplaçait chaque fois le
+  // Couperet noir.) Ici : Arc courbe acheté pour le Tueur de krakens, la Lame du roi déchu en est
+  // faite aussi.
+  const build: JunglerBuild = {
+    ...warwick,
+    variants: undefined,
+    core: ['Kraken Slayer', 'Spirit Visage', "Death's Dance"],
+    next: next({
+      'Blade of The Ruined King': [3800, 0.0, 0.22],
+      'Spirit Visage': [2600, 0.0, 0.15],
+      "Death's Dance": [3200, 0.0, 0.18]
+    })
+  }
+  const coreOf = (...ids: number[]): string[] =>
+    buildItemPlan(gd, build, threat, me(...ids), 0, undefined, undefined, 1, model).core.map(
+      (id) => gd.items.get(id)!.name
+    )
+  // Tueur de krakens pas encore acheté : l'Arc courbe lui revient, le cœur ne bouge pas.
+  assert.deepEqual(coreOf(1101), ['Kraken Slayer', 'Spirit Visage', "Death's Dance"])
+  assert.deepEqual(coreOf(1101, 1043), ['Kraken Slayer', 'Spirit Visage', "Death's Dance"])
+  // Tueur de krakens acheté : un nouvel Arc courbe est bien un début de Lame du roi déchu.
+  assert.ok(coreOf(1101, 6672, 1043).includes('Blade of The Ruined King'))
+})
