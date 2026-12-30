@@ -64,6 +64,7 @@ import { liveNudges, type Nudge } from '../engine/learning'
 import { DEFAULT_BENCH_BY_ROLE } from '../engine/postgame'
 import { useReview, type ReviewState } from './useReview'
 import { useAdviceLog } from './useAdviceLog'
+import { emptyPins, pinLiveChampions } from '../engine/liveChampions'
 import { describeTeam, type RoleMember, type TeamRoles } from '../engine/teamRoles'
 import { useRemoteMeta } from './useRemoteMeta'
 import {
@@ -211,6 +212,7 @@ export function useTactique(): TactiqueState {
   const [phase, setPhase] = useState<GamePhase>('None')
   const [draft, setDraft] = useState<DraftState>(EMPTY_DRAFT)
   const [live, setLive] = useState<LiveGameData | null>(null)
+  const livePins = useRef(emptyPins())
   const [queue, setQueue] = useState<GameQueue>(NO_QUEUE)
   const [formPickState, setFormPickState] = useState<{ champ: number; form: FormKey } | null>(null)
   // Ce que le plan d'objets a affiché dans cette partie (champion, 2e et 3e objets du cœur,
@@ -287,7 +289,8 @@ export function useTactique(): TactiqueState {
       api.onLcuStatus(setLcuStatus),
       api.onPhaseUpdate(onPhase),
       api.onDraftUpdate(setDraft),
-      api.onLiveUpdate(setLive),
+      // Champion de chaque joueur fixé pour la partie (Neeko déguisée, Viego qui possède).
+      api.onLiveUpdate((d) => setLive(pinLiveChampions(d, livePins.current))),
       api.onLangUpdate(onLang),
       api.onQueueUpdate(setQueue)
     ]
