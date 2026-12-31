@@ -1200,6 +1200,13 @@ export function repairStoredRoles(facts: GameFacts): GameFacts {
   return { ...facts, players, role }
 }
 
+/** Deux formes d'un même objet : même prix et même recette (Protège-bras du savant / pulvérisé). */
+function sameRecipe(a: ItemInfo, b: ItemInfo): boolean {
+  if (a.id === b.id || a.total !== b.total || a.from.length === 0) return false
+  const key = (x: ItemInfo): string => [...x.from].sort((m, n) => m - n).join(',')
+  return key(a) === key(b)
+}
+
 /** L'objet se construit-il (directement ou non) à partir de ce composant ? */
 function buildsFromItem(gd: GameData, item: ItemInfo, componentId: number, depth = 0): boolean {
   if (depth > 4) return false
@@ -1214,6 +1221,11 @@ function buildsFromItem(gd: GameData, item: ItemInfo, componentId: number, depth
  * Composants revendus sans avoir servi (journal de partie) : retirés de l'inventaire sans qu'un
  * objet qui les contient soit acheté au même moment. Familier, balises, consommables et objets à
  * moins de 300 po ignorés. Chacun fait perdre 30 % de son prix.
+ *
+ * Ne sont pas des reventes : l'objet acheté au même moment figure dans ce que le composant permet
+ * de construire (« into » : Chaussures légèrement magiques de la rune → bottes, Protège-bras
+ * pulvérisé → Sablier de Zhonya), ou le remplace par une forme de même recette et de même prix
+ * (Protège-bras du savant → Protège-bras pulvérisé après son immobilisation).
  */
 export function soldComponents(
   gd: GameData,
@@ -1234,7 +1246,10 @@ export function soldComponents(
       continue
     const combined = mine.some(([t2, , id2, op2]) => {
       const into = op2 === 1 && Math.abs(t2 - t) <= 3 ? gd.items.get(id2) : undefined
-      return !!into && buildsFromItem(gd, into, id)
+      return (
+        !!into &&
+        (buildsFromItem(gd, into, id) || it.into.includes(into.id) || sameRecipe(it, into))
+      )
     })
     if (!combined) out.push({ t, item: it })
   }
